@@ -256,6 +256,10 @@ UIParent = NewFrame("Frame", "UIParent")
 
 -- Fires an event to every frame listening, as the game does
 function SIM.Fire(event, ...)
+    -- Entering and leaving combat bring the Combat restriction's change in the same moment, just
+    -- before (the author's 2026-11-23 logs: 96 of 96 fight ends; type 0, Activating 1 / Inactive 0)
+    if event == "PLAYER_REGEN_DISABLED" then SIM.Fire("ADDON_RESTRICTION_STATE_CHANGED", 0, 1) end
+    if event == "PLAYER_REGEN_ENABLED" then SIM.Fire("ADDON_RESTRICTION_STATE_CHANGED", 0, 0) end
     for _, f in ipairs(SIM.handlers[event] or {}) do
         local onEvent = f.__scripts.OnEvent
         local units = f.__unitFilter and f.__unitFilter[event]
@@ -351,6 +355,7 @@ Enum = {
     PlayerSwingType = {MainHand = 0, OffHand = 1, Ranged = 2},
     CombatLogMessageOrder = {Newest = 0, Oldest = 1},
     AddOnRestrictionType = {Combat = 0, Encounter = 1, ChallengeMode = 2, PvPMatch = 3, Map = 4},
+    AddOnRestrictionState = {Inactive = 0, Activating = 1, Active = 2},
 }
 bit = {
     band = function(a, b) return a & b end,

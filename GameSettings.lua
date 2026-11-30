@@ -70,6 +70,7 @@ local function FeedWanted()
     return FFT.db.enabled and (FFT.db.showPower or FFT.db.showAuras or FFT.db.showLowWarnings -- (1.28.7)
         or FFT.db.showGameProcs -- (1.31.0) the game's proc notices (Procs.lua)
         or FFT.db.showReactives -- (1.31.0) the game's reactive ability notices (Procs.lua)
+        or FFT.db.showHandOfJustice -- (1.31.39) the extra attack notice (Alerts.lua)
         or (FFT.db.showIncoming and FFT.db.showIncomingHeals and FFT.db.showHealerNames)) -- (1.26.0)
 end
 FFT.FeedWanted = FeedWanted -- for /fft status (Core.lua)

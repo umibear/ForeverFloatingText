@@ -208,6 +208,8 @@ function FFT:OnCombatText(kind)
     -- (1.31.0) the game's proc notice, "<Maelstrom Ready!>": Procs.lua (still logged by the probe)
     if kind == "SPELL_CAST" then ProbeKind(raw); return self.OnProcNotice and self:OnProcNotice() end
     if kind == "SPELL_ACTIVE" then ProbeKind(raw); return self.OnReactiveNotice and self:OnReactiveNotice() end
+    -- (1.31.39) an extra attack proc of yours: Hand of Justice's, maybe (Alerts.lua)
+    if kind == "EXTRA_ATTACKS" then ProbeKind(raw); return self.OnExtraAttacksNotice and self:OnExtraAttacksNotice() end
     if kind ~= "ENERGIZE" and kind ~= "PERIODIC_ENERGIZE" then return ProbeKind(raw) end
     if not (C_CombatText and C_CombatText.GetCurrentEventInfo) then return end
     local ok, amount, token = pcall(C_CombatText.GetCurrentEventInfo)

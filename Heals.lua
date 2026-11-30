@@ -318,12 +318,24 @@ end
 -- heal-over-time ticks (Healing Wave, First Aid, totems...), in their own colors. A heal with no line
 -- yet gets one more look after the window.
 local function ByCombatLog(h, at, final)
+    -- (1.31.40) A heal on a unit you can attack is never yours: it takes no line. A mob's heal on
+    -- itself in the frame of your Chain Heal took one of its three lines, showed over the mob as
+    -- yours, and the jump on a groupmate was left out (the author's 2026-11-27 dungeon log,
+    -- 517485.942, the game's file 14:53:57.030).
+    if h.enemy then
+        if ns.IsLogging() then Log("%s heal %s %s: not yours (a unit you can attack)", h.unit, S(h.amount), S(h.flag)) end
+        return
+    end
     local d, kind = FFT:ClogTakeHealLine(at)
     if d then
         if kind == "hot" and not db().showHotTicks then
             return Log("%s heal %s %s: yours, a tick (ticks are off)", h.unit, S(h.amount), S(h.flag))
         end
-        Log("%s heal %s %s: yours (Combat Log line, %+.3fs)", h.unit, S(h.amount), S(h.flag), d)
+        if ns.IsLogging() then
+            local overPlate = h.plate and h.plate:IsShown() and FFT.db.damageWhere ~= "spot"
+            Log("%s heal %s %s: yours (Combat Log line, %+.3fs), %s", h.unit, S(h.amount), S(h.flag), d,
+                overPlate and "over its nameplate" or ("at the damage spot, " .. (h.nameUnit or "no name")))
+        end
         return ShowHeal(h)
     end
     if not final then
@@ -363,9 +375,11 @@ local function Resolve()
         -- (1.17.0) when heals outnumber your heal lines in a moment, the first heal to arrive took
         -- the line, someone else's too. Now a heal on the one you just cast at goes first, then one
         -- on someone your heal-over-time is on, as damage hits choose by school and target.
+        -- (1.31.40) Then someone of your group before a unit known only by its nameplate.
         for i, h in ipairs(list) do h.order, h.score = i, HealScore(h, at) end
         table.sort(list, function(a, b)
             if a.score ~= b.score then return a.score > b.score end
+            if (a.group or false) ~= (b.group or false) then return a.group or false end
             return a.order < b.order
         end)
         for _, h in ipairs(list) do ByCombatLog(h, at, false) end
@@ -470,8 +484,11 @@ function FFT:OnHeal(unit, flag, amount)
     end
     if unit:find("^nameplate") then
         h.plate = h.plate or PlateOf(unit)
-    elseif not h.nameUnit then
-        h.nameUnit = unit -- party1 / raid3 / target: used for the name
+        -- (1.31.40) a mob healing itself; UnitCanAttack as for the hits on a nameplate (Core.lua)
+        if h.enemy == nil then h.enemy = (Plain(UnitCanAttack("player", unit)) == true) end
+    else
+        if own then h.group = true end -- player, pet, party1, raid3: someone of your group
+        if not h.nameUnit then h.nameUnit = unit end -- party1 / raid3 / target: used for the name
     end
     if not queuedAt then
         queuedAt = GetTime()

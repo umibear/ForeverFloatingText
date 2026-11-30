@@ -256,6 +256,8 @@ function ns.CreateOptions(FFT)
     Checkbox("showWindfury", "Show Windfury procs",
         "\"Windfury!\" when Windfury gives you extra attacks, shown with the first of them. "
         .. "A proc whose extra attacks all miss isn't shown.")
+    Checkbox("showHandOfJustice", "Show Hand of Justice procs",
+        "\"Hand of Justice!\" when the trinket gives you an extra attack, while you wear it.", ApplyBlizzard)
     Checkbox("showLowWarnings", "Show low health / mana",
         "\"Health Low\" and \"Mana Low\", in the game's own words, once as your health or mana drops under 20%. "
         .. "The game works this out itself; the addon keeps its combat text running unseen to hear it.", ApplyBlizzard)

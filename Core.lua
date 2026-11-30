@@ -69,6 +69,7 @@ FFT.DEFAULTS = {
     layout2 = false,       -- (1.31.0) set once the new layout's defaults were put on an older DB
     showStormstrikeReset = true, -- (1.28.0) "Stormstrike!" when a dodge resets its cooldown
     showWindfury = true,    -- (1.30.1) "Windfury!" when a Windfury proc's first attack is shown as yours
+    showHandOfJustice = true, -- (1.31.39) "Hand of Justice!" when the trinket gives you an extra attack
     showLowWarnings = true, -- (1.28.7) "Health Low" / "Mana Low" (the game's words) at the alerts spot
     alertsX = 0,
     -- (1.30.4) 240, was 120: a mob in melee range has its plate mid-screen and its numbers rose
@@ -894,13 +895,38 @@ SWING_QUICK.LINES_LATE = 0.08 -- (1.31.13) a proc's lines this long after its sw
 -- the slots go by the slowest delays learned for a swing time seen in the last minute (Flurry's are
 -- quicker; a +30% speed buff left the delay as it was): SWING_QUICK.BaseAnims.
 SWING_QUICK.recent = {} -- swing time -> when last seen
+-- (1.31.42) Or of a slower swing time of the weapon that those are a scaled copy of, seen lately
+-- or not: a long haste buff leaves only hasted swing times in the last minute. The author's
+-- 2026-11-30 18:09 log (a 40-player battleground, the game's combat log file beside it; weapon
+-- 3.70 s with a delay of 0.463, under a haste buff and Flurry 3.22 / 2.48 s with 0.403 / 0.309,
+-- each the plain delay x its swing time / 3.70): the "half of a learned delay" slot stood 0.155
+-- or 0.20 s after the lines, and 4 strangers' hits 0.15-0.18 s after them were shown as Windfury's
+-- (767226.012, 767231.205, 767243.548, 767472.551); each proc's own attacks, 0.213-0.222 s after
+-- the lines as ever, then had no line.
 function SWING_QUICK.BaseAnims()
-    local now, best = GetTime(), nil
+    local now, best, bestKey = GetTime(), nil, nil
     for key, t in pairs(SWING_QUICK.recent) do
         local anims = now - t <= 60 and SWING_QUICK.Anims(key)
-        if anims and (not best or anims[#anims] > best[#best]) then best = anims end
+        if anims and (not best or anims[#anims] > best[#best]) then best, bestKey = anims, key end
     end
-    return best
+    -- In a group only: alone no stranger's hit can be in the slot, and the wider one keeps a first
+    -- attack timed from the swing when the lines came late (the 2026-11-13 08:08 solo log,
+    -- 174038.337: lines 0.043 s after the swing, the attack 0.187 s after them, 0.230 after it)
+    local s = best and tonumber(bestKey)
+    if not s or not db.swingAnims or not IsInGroup() then return best end
+    local slow, slowS = best, s
+    for key, list in pairs(db.swingAnims) do
+        local ks = tonumber(key)
+        local anims = ks and ks > slowS and ks / s <= 2.5 and type(list) == "table" and SWING_QUICK.Anims(key)
+        if anims and #anims == #best then
+            local copy = true
+            for i, d in ipairs(best) do
+                if math.abs(anims[i] - d * ks / s) > 0.012 then copy = false end
+            end
+            if copy then slow, slowS = anims, ks end
+        end
+    end
+    return slow
 end
 -- learned delays for this swing time (sorted), or nil. Callers only read the list.
 -- (1.31.17) Kept until a delay is learned or the saved list is another (SWING_QUICK.AddAnim wipes
@@ -986,6 +1012,45 @@ function SWING_QUICK.Only(sw)
 end
 function SWING_QUICK.Long(anims)
     return anims and anims[#anims] >= 0.6 and anims[#anims] or nil
+end
+-- (1.31.41) A learned delay inside the plain window has its cast-delayed moment too: the delay x
+-- 2.15 (SWING_QUICK.CastAdd), as for a swing time that goes by its delays alone. The late window
+-- was looked for around 0.46 s' moment only (0.862-1.060, chosen by the distance to 0.994), which a
+-- hasted weapon's swing isn't at. The author's 2026-11-30 16:57 log (a 40-player battleground, the
+-- game's combat log file beside it; "weapon 3.22s", delay learned 0.403: 3.70 s and 0.463 under a
+-- 15% haste), swing 762543.908 with a totem cast 0.335 s after it: its own crit came at +0.862
+-- (0.403 x 2.15 = 0.867), a hair under the window's edge, and was dropped; a stranger's crit at
+-- +1.043 was shown for it. The same swing time's other cast-delayed hits there: 0.864, 0.864,
+-- 0.867. So these moments are late centers: a hit within ANIM_TOL of one is a late candidate, and
+-- the nearest to one wins (ResolveSwing). Added after the long delay's, which stays first
+-- (AddSwingCandidate waits for it).
+-- (1.31.42) And for a delay outside the plain window, scaled from another swing time's or not yet
+-- well known: the 2026-11-30 18:09 log, "weapon 2.53s" (the 2.48 s swing under a slow; its delay
+-- scaled from the others', 0.317), with a cast before its hit: its own number at +0.681 and +0.682
+-- (0.317 x 2.15), both dropped, and a stranger's at +1.008 and +0.947 in the wide window shown
+-- (767437.116, 767443.751).
+-- Scaled delays only for a swing time faster than one learned (haste scales the delay): a slow
+-- lengthens the swing and leaves the delay, so a slowed swing's scaled late moment is wrong. The
+-- 2026-11-22 18:29 dungeon log replayed, 135032.945: "weapon 4.62s" (3.70 s slowed) with a cast,
+-- its own hit at +0.999 as unslowed; a center at 0.579 x 2.15 = 1.244 made a stranger's hit at
+-- +1.234 "as close", and both were dropped.
+function SWING_QUICK.LateInWindow(sw)
+    local s = tonumber(sw.speed)
+    if not sw.learnedHere then
+        local hasted = false
+        for key, list in pairs(s and db.swingAnims or {}) do
+            local ks = tonumber(key)
+            if ks and ks > s and type(list) == "table" and SWING_QUICK.Anims(key) then hasted = true end
+        end
+        if not hasted then return end
+    end
+    local long = SWING_QUICK.Long(sw.anims)
+    for _, a in ipairs(sw.anims or {}) do
+        if a ~= long then
+            sw.lateCenters = sw.lateCenters or {}
+            sw.lateCenters[#sw.lateCenters + 1] = a + SWING_QUICK.CastAdd(a)
+        end
+    end
 end
 -- the learned delay nearest d, if one is within tol
 function SWING_QUICK.Near(anims, d, tol)
@@ -1185,9 +1250,13 @@ function SWING_QUICK.MarkExtra(sw, now)
             sw.min, sw.max, sw.expected, sw.own = lo - off, hi - off, expected - off, expected - off
             sw.ownAnims, sw.ownSpeed = sw.anims, sw.speed -- (1.31.10) its own delays, for SWING_QUICK.ExtraFit
             sw.speed, sw.anims, sw.centers, sw.lateCenters = nil, nil, nil, nil -- nothing to learn
-            sw.only = nil -- (1.31.13) the extra swing goes by SWING_QUICK.ExtraFit alone
-            Log("  the extra swing of your swing %.3f s before (Windfury Totem)", off)
-            if FFT.OnWindfury then FFT:OnWindfury() end
+            sw.only, sw.learnedHere = nil, nil -- (1.31.13) the extra swing goes by SWING_QUICK.ExtraFit alone
+            -- (1.31.39) or Hand of Justice's: the same extra swing, its timing taken as the totem's
+            -- (not yet in an addon log). With the trinket on, rank 3 totem, it's the trinket's (Alerts.lua).
+            local hoj = FFT.ExtraIsHandOfJustice and FFT.ExtraIsHandOfJustice()
+            Log("  the extra swing of your swing %.3f s before (%s)", off, hoj and "Hand of Justice" or "Windfury Totem")
+            if hoj then FFT:OnHandOfJustice("a second swing")
+            elseif FFT.OnWindfury then FFT:OnWindfury() end
             return
         end
     end
@@ -1217,9 +1286,11 @@ function FFT:OnSwing(swingType, swingDuration)
         if sw.quick then sw.expected, sw.own = SWING_QUICK.own, SWING_QUICK.own end
         -- (1.29.0) the delays this weapon's swings were seen to hit after (SWING_QUICK.Anims)
         sw.anims = SWING_QUICK.DelaysFor(sw.speed) -- (1.31.11) or scaled from another swing time
+        sw.learnedHere = SWING_QUICK.Anims(sw.speed) ~= nil -- (1.31.42) learned at this very swing time
         sw.centers = sw.anims
         local long = SWING_QUICK.Long(sw.anims)
         sw.lateCenters = long and {long * SWING_QUICK.CAST_LONG_RATIO} or nil
+        SWING_QUICK.LateInWindow(sw) -- (1.31.41) and a delay in the plain window x 2.15
         SWING_QUICK.Only(sw)
         if sw.speed then SWING_QUICK.recent[sw.speed] = sw.t end -- for Windfury's slots (BaseAnims)
     end
@@ -1782,10 +1853,19 @@ local function SwingFor(now, plate, meleeOnly, missed, hit)
             local only = sw.only and alt
             local cast
             if only then cast = CastWithSwing(sw, now, alt[#alt] - 0.01, alt[1] - sw.anims[1] - 0.07)
-            else cast = CastWithSwing(sw, now, late - 0.01, late - 0.53) end
+            -- (1.31.42) 0.43 s after the proc, whichever delay the swing has (it was the hit's
+            -- moment less 0.53: 0.38 for a swing counted as quick). The 2026-11-30 18:09 log,
+            -- 767472.345: an Earth Shock 0.414 s after the proc's lines left the swing's hit at
+            -- the lines + 0.890, and a stranger's shot 1.47 s after the swing was shown for it.
+            else cast = CastWithSwing(sw, now, late - 0.01, late - SWING_QUICK.ProcExpected(sw) + 0.43) end
             local altHit = alt and SWING_QUICK.Near(alt, d, SWING_QUICK.ANIM_TOL + slack)
             if (not only and d >= late - SWING_QUICK.ProcBefore(sw) - slack and d <= late + SWING_AFTER_PROC.after + slack) or altHit then
-                sw.min, sw.max, sw.expected = late - SWING_QUICK.ProcBefore(sw), late + SWING_AFTER_PROC.after, only and alt[1] or late
+                -- (1.31.42) with delays learned at this very swing time the hit is chosen by them,
+                -- not by 0.96 s: the 2026-11-30 17:43 log, a hasted 3.22 s swing (0.403), proc
+                -- lines 0.040 s after it (765464.015): its own hit at +0.920 (lines + 0.50 + 0.403
+                -- less 0.023) and a stranger's at +0.988, nearer to lines + 0.96
+                sw.min, sw.max, sw.expected = late - SWING_QUICK.ProcBefore(sw), late + SWING_AFTER_PROC.after,
+                    (only or sw.learnedHere and alt) and alt[1] or late
                 if alt then
                     sw.centers = alt
                     for _, c in ipairs(alt) do sw.max = math.max(sw.max, c + SWING_QUICK.ANIM_TOL) end
@@ -1823,7 +1903,16 @@ local function SwingFor(now, plate, meleeOnly, missed, hit)
             local late = sw.own + SWING_QUICK.CastExtra(sw)
             local lateLong = cast and sw.lateCenters
                 and SWING_QUICK.Near(sw.lateCenters, d, SWING_QUICK.ANIM_TOL + slack)
-            if cast and (sw.waitLate or not sw.cands) and (lateLong or not sw.only and d >= late - SWING_QUICK.CastBefore(sw) - slack
+            -- (1.31.42) a swing time learned here: a late hit only at one of its own late moments
+            -- (SWING_QUICK.LateInWindow). The 2026-11-30 18:09 log replayed: with the wide window
+            -- open beside them, strangers' hits 0.88 and 1.01 s after a 1.90 / 2.53 s swing were
+            -- taken (767433.606, 767438.124); every cast-delayed hit of the author's there and in
+            -- the 17:43 log came within 0.006 s of its delay x 2.15. In a raid only: in a party
+            -- and alone the wide window still finds swings the rules don't time (the 2026-11-13
+            -- 10:28 dungeon log, 182207.858, +1.024 after a Stormstrike; the 08:08 solo log,
+            -- 173710.323, a Windfury proc not seen), and few strangers' hits come there
+            local wide = not (sw.only or (sw.learnedHere and sw.lateCenters and IsInRaid()))
+            if cast and (sw.waitLate or not sw.cands) and (lateLong or wide and d >= late - SWING_QUICK.CastBefore(sw) - slack
                 and d <= late + SWING_AFTER_CAST.after + slack) then
                 sw.waitLate = sw.waitLate or cast
                 return sw, d, true
@@ -2486,6 +2575,8 @@ function FFT:OnClogMessage(r, g, b, order)
     clogMsgs[#clogMsgs + 1] = {t = now, kind = kind, periodic = periodic, key = ("%.2f %.2f %.2f"):format(r, g, b),
         proc = proc, shield = shield}
     while clogMsgs[1] and now - clogMsgs[1].t > 2 do table.remove(clogMsgs, 1) end
+    -- (1.31.42) a direct damage line just now: the hit of it is the next event (SWING_QUICK.NotAfterLine)
+    if kind == "damage" and not periodic and not shield then FFT.lineJust = now end
     Log("your Combat Log line: %s (%.2f %.2f %.2f, order %s)", kind, r, g, b, S(order))
     -- (1.22.1) only when the color says PARTY_KILL for sure (filter colored by event): replayed
     -- lines were skipped above, and "any" (colors can't tell) never counts
@@ -3195,6 +3286,29 @@ function FFT.PhysicalPossible(p, m)
     return ok and Plain(pet) == true
 end
 
+-- (1.31.42) Windfury's lines and a crowd. A proc's lines come just after your swing or cast, and of
+-- the hits in their frame at most one is yours: Windfury Totem's own (SWING_QUICK.TotemHit); the
+-- weapon enchant's attacks land 0.21-0.23 and 0.47-0.50 s later. Each physical hit on that mob in
+-- that frame took a line all the same. The author's 2026-11-30 logs (a 40-player battleground, the
+-- game's combat log file beside them, 10-24 numbers a second on one mob):
+--   765464.055 the enchant's two lines 0.040 s after the swing, three physical hits in that frame
+--     (a warrior's Whirlwind): two shown as Windfury's, the proc's own attacks then had no line;
+--   765497.585 and 765855.002 the totem's line, its own hit and a stranger's in the frame: the
+--     stranger's shown both times.
+-- What tells the totem's hit: within a frame it is the very next event after your damage line.
+-- By the game's files of four logs (two of that day, the 2026-11-22 and 2026-11-14 dungeon runs)
+-- 290 of 291 of the totem's hits came so, as 427 of 428 of the other physical hits with their
+-- line in their frame (Stormstrike's); of 97 strangers' physical hits in a frame of your damage
+-- lines 37 came before the lines and 28 after another hit. So a physical hit that would be
+-- Windfury's with its line takes one only when the event before it, in its frame, was a damage
+-- line of yours (FFT.lineJust, FFT:OnUnitCombat). The lines it leaves stay for the enchant's
+-- attacks to come.
+function SWING_QUICK.NotAfterLine(p, m)
+    if p.hit.afterLine or not SWING_QUICK.TotemHit(p, m) then return false end
+    if logging then Log("  not the event right after your damage line: no Windfury line for it") end
+    return true
+end
+
 local function ClogDecide(p)
     local lonely = p.alone and LinesInMoment(p.now, p.hit, p.plate) == 1
     local m, air = ClogFind(p.now, p.hit, p.plate)
@@ -3210,6 +3324,8 @@ local function ClogDecide(p)
         m, air = ClogFind(p.now, p.hit, p.plate, true)
         lonely = false
     end
+    -- (1.31.42) Windfury's hit with its line is the event right after the line
+    if m and not air and SWING_QUICK.NotAfterLine(p, m) then m = nil end
     if m then
         m.used = true
         local school = (not p.hit.miss) and p.hit.school or nil
@@ -3353,7 +3469,9 @@ local function ResolveSwing(sw)
     local anyLate = false
     for _, cand in ipairs(sw.cands) do if cand.late then anyLate = true end end
     if anyLate then
-        expected = sw.lateAt or (sw.only and sw.lateCenters and sw.lateCenters[1]) or (sw.own + SWING_QUICK.CastExtra(sw))
+        -- (1.31.42) or learned at this very swing time: by its own late moments, not 0.994 s
+        expected = sw.lateAt or ((sw.only or sw.learnedHere) and sw.lateCenters and sw.lateCenters[1])
+            or (sw.own + SWING_QUICK.CastExtra(sw))
         sw.afterCast = sw.waitLate and sw.waitLate.name or sw.afterCast
     end
     local group = {}
@@ -3987,6 +4105,11 @@ function FFT:OnUnitCombat(unit, action, flag, amount, school)
 
     local hit = BuildHit(action, flag, amount, school)
     if hit then hit.unit, hit.at = unit, GetTime() end -- for the log (Which)
+    -- (1.31.42) was the event before this one, in this frame, a damage line of yours? Every hit on
+    -- an enemy's nameplate ends that, a stranger's too (SWING_QUICK.NotAfterLine)
+    local lineJust = FFT.lineJust
+    FFT.lineJust = nil
+    if hit and lineJust then hit.afterLine = math.abs(GetTime() - lineJust) <= SAME_FRAME end
     -- (1.28.8) `if logging` here and at the other lines every stranger's hit reaches: Log returns at
     -- once when not recording, but its arguments (four S() calls) were worked out first, per hit
     if logging then Log("%s %s %s %s school %s", unit, S(action), S(flag), S(amount), S(school)) end

@@ -673,6 +673,36 @@ Test("two heals on you in one frame both show; one heal seen as player and targe
     Eq(#Shown("incoming"), 2, "the other heal, and the one seen twice once")
 end)
 
+-- (1.31.40) The author's 2026-11-27 dungeon log, 517485.942: a mob healed itself in the frame of a
+-- Chain Heal and took one of its three lines; the jump on a groupmate was left out.
+Test("a mob's heal on itself never takes your heal line: the groupmate's heal does", function()
+    NewGame()
+    SIM.inGroup = true
+    SIM.AddUnit("party1", {guid = "Player-1-000A", name = "Friend"})
+    At(1, function() Line("SPELL_HEAL"); HealOn("nameplate1", 314); HealOn("party1", 336) end)
+    Run(2)
+    local s = Shown("damage")[1]
+    Eq(#Shown("damage"), 1, "one heal shown, at the damage spot: your groupmate has no nameplate")
+    for _, x in ipairs(Shown()) do Ok(not x.plate, "nothing over the mob") end
+    Eq(s.args[1], 336, "the groupmate's heal")
+    Eq(s.args[2], "Friend", "with the name")
+    local log = table.concat(ForeverFloatingTextLog.lines, "\n")
+    Ok(log:find("nameplate1 heal .-: not yours %(a unit you can attack%)"), "the mob's heal: not yours, said why")
+end)
+
+Test("with more heals than lines, someone of your group goes before a unit with only a nameplate", function()
+    NewGame()
+    SIM.inGroup = true
+    SIM.AddUnit("party1", {guid = "Player-1-000A", name = "Friend"})
+    SIM.AddUnit("nameplate3", {guid = "Creature-0-1-1-1-3-PET", name = "Someone's pet", enemy = false})
+    SIM.Fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
+    At(1, function() Line("SPELL_HEAL"); HealOn("nameplate3", 50); HealOn("party1", 336) end)
+    Run(2)
+    for _, x in ipairs(Shown()) do Ok(not x.plate, "nothing over the nameplate") end
+    Eq(#Shown("damage"), 1, "one line, one heal shown")
+    Eq(Shown("damage")[1].args[2], "Friend", "the groupmate's")
+end)
+
 ------------------------------------------------------------------------
 -- Your swings (timings: the author's logs, 2026-11-08 and 2026-11-09)
 ------------------------------------------------------------------------
@@ -1364,6 +1394,44 @@ Test("Ready! not found by its ID after a fight doesn't end the text (18:19 log)"
     C_Secrets, C_UnitAuras = nil, nil
 end)
 
+-- (1.31.35) The author, 2026-11-23, no log: the text up out of combat with no buff left. Buffs
+-- are hidden under the encounter restriction too, out of combat or dead; the game says when a
+-- restriction ends (ADDON_RESTRICTION_STATE_CHANGED: type, state; RestrictedActionsDocumentation.lua)
+Test("a Maelstrom notice goes when a restriction ends with the buff gone, and once it has settled", function()
+    NewGame({db = {maelstromSeen = true}})
+    local s = {hidden = true, stacks = 5}
+    Maelstrom(s)
+    local ENCOUNTER, COMBAT, INACTIVE, ACTIVE = 1, 0, 0, 2
+    At(1, function() Feed("SPELL_CAST", SIM.Secret("Maelstrom Ready!")) end)
+    -- out of combat with every buff gone, the encounter going on: still hidden, no UNIT_AURA to come
+    At(3, function() s.stacks = nil; SIM.Fire("PLAYER_REGEN_ENABLED") end)
+    At(4, function() SIM.Fire("ADDON_RESTRICTION_STATE_CHANGED", COMBAT, INACTIVE) end)
+    Run(10)
+    Eq(ProcsUp(), "game", "buffs still hidden: stays")
+    At(11, function() s.hidden = false; SIM.Fire("ADDON_RESTRICTION_STATE_CHANGED", ENCOUNTER, INACTIVE) end)
+    Run(11.2)
+    Eq(ProcsUp(), "", "the encounter over, no Maelstrom Weapon: gone a frame later")
+    -- a restriction ending with the 5 stacks on you, and one starting, end nothing
+    s.stacks, s.hidden = 5, true
+    At(20, function() Feed("SPELL_CAST", SIM.Secret("Maelstrom Ready!")) end)
+    At(22, function() s.hidden = false; SIM.Fire("ADDON_RESTRICTION_STATE_CHANGED", COMBAT, INACTIVE) end)
+    At(24, function() s.stacks = nil; SIM.Fire("ADDON_RESTRICTION_STATE_CHANGED", COMBAT, ACTIVE) end)
+    Run(25)
+    Eq(ProcsUp(), "game", "5 stacks at a restriction's end, and a restriction starting: stays")
+    At(26, function() SIM.Fire("ADDON_RESTRICTION_STATE_CHANGED", COMBAT, INACTIVE) end)
+    Run(26.2)
+    Eq(ProcsUp(), "", "gone at the next end")
+    -- the buff goes within 0.5 s of the notice, out of combat, and nothing of yours changes after
+    s.stacks = 5
+    At(30, function() Feed("SPELL_CAST", SIM.Secret("Maelstrom Ready!")) end)
+    At(30.2, function() s.stacks = nil; SIM.Fire("UNIT_AURA", "player", {removedAuraInstanceIDs = {7}}) end)
+    Run(30.4)
+    Eq(ProcsUp(), "game", "within the notice's settle time: not yet")
+    Run(31)
+    Eq(ProcsUp(), "", "gone once the notice has settled, not at its 30 s")
+    C_Secrets, C_UnitAuras = nil, nil
+end)
+
 Test("a notice of a player never seen with Maelstrom still goes after 30 s", function()
     NewGame()
     local s = {hidden = false}
@@ -1643,6 +1711,64 @@ Test("Windfury Totem: the extra swing 0.10 s later takes the hit 1.46 s after th
     Eq(Count(Decisions("show"), "(your swing, "), 1, "the first swing's")
     Eq(Count(Decisions("show"), "your extra swing (Windfury Totem)"), 1, "the extra swing's")
     Eq(WindfuryAlerts(), 1, "one alert")
+end)
+
+-- (1.31.39) Hand of Justice: SPELL_EXTRA_ATTACKS 15601 and one extra swing (2026-11-24 17:11 file)
+local function HandOfJustice(worn)
+    SIM.spells[15601] = {name = "Hand of Justice"}
+    SIM.spells[10614] = {name = "Windfury Totem"}
+    SIM.spells[10613] = {name = "Windfury Totem"}
+    function GetInventoryItemID(_, slot) return worn and slot == 14 and 4242 or 5151 end
+    C_Item = C_Item or {}
+    C_Item.GetItemNameByID = function(id) return id == 4242 and "Hand of Justice" or "Another Trinket" end
+end
+local function AlertCount(text)
+    local n = 0
+    for _, s in ipairs(Shown("alerts")) do if s.text == text then n = n + 1 end end
+    return n
+end
+
+Test("Hand of Justice: its extra swing says \"Hand of Justice!\" once, not \"Windfury!\"; its hit as the totem's", function()
+    NewGame(); Shaman(); HandOfJustice(true)
+    At(0.5, function() Cast(10614) end) -- your totem, rank 3: no extra swings of its own
+    At(1, function() Swing(3.60) end)
+    At(1.030, function() ExtraSwing(3.60) end) -- the notice and the extra swing in one frame
+    At(1.462, function() Hit() end)
+    At(2.463, function() Hit() end)
+    At(5, function() Cast(17364); Line("SPELL_DAMAGE"); Hit() end) -- Stormstrike sets it off: a lone swing
+    At(5.050, function() ExtraSwing(3.60) end)
+    Run(7)
+    Eq(AlertCount("Hand of Justice!"), 2, "one alert a proc")
+    Eq(WindfuryAlerts(), 0, "not Windfury's")
+    Eq(Count(Decisions("show"), "your extra swing (Windfury Totem)"), 1, "the extra swing's hit")
+end)
+
+Test("Hand of Justice: no alert without the trinket, after a lower-rank totem, or when off; any class", function()
+    NewGame(); Shaman(); HandOfJustice(false)
+    At(1, function() Swing(3.60) end)
+    At(1.104, function() ExtraSwing(3.60) end)
+    Run(3)
+    Eq(AlertCount("Hand of Justice!"), 0, "not worn")
+    Eq(WindfuryAlerts(), 1, "the totem's, as before")
+    HandOfJustice(true)
+    At(4, function() Cast(10613) end) -- rank 2: its extra swings are the totem's
+    At(5, function() Swing(3.60) end)
+    At(5.104, function() ExtraSwing(3.60) end)
+    Run(7)
+    Eq(AlertCount("Hand of Justice!"), 0, "a lower-rank totem down")
+    Eq(WindfuryAlerts(), 2, "the totem's")
+    At(8, function() Cast(10614) end)
+    At(9, function() SIM.Fire("COMBAT_TEXT_UPDATE", "EXTRA_ATTACKS") end)
+    Run(10)
+    Eq(AlertCount("Hand of Justice!"), 1, "rank 3 down again: the trinket's")
+    ForeverFloatingTextDB.showHandOfJustice = false
+    At(11, function() SIM.Fire("COMBAT_TEXT_UPDATE", "EXTRA_ATTACKS") end)
+    Run(12)
+    Eq(AlertCount("Hand of Justice!"), 1, "off")
+    NewGame(); HandOfJustice(true) -- no class known
+    At(1, function() SIM.Fire("COMBAT_TEXT_UPDATE", "EXTRA_ATTACKS") end)
+    Run(2)
+    Eq(AlertCount("Hand of Justice!"), 1, "the notice alone, any class")
 end)
 
 Test("Windfury Totem: both swings in one frame; a Stormstrike just before the late hit delays it 0.534 s", function()
@@ -2745,6 +2871,83 @@ Test("a swing time learned at 0.355 s: after a Windfury proc its hit comes 0.855
     Eq(#Decisions("show"), 3, "nothing else")
 end)
 
+-- (1.31.41) The 2026-11-30 16:57 log (a 40-player battleground, the game's file beside it),
+-- 762543.908: a hasted 3.22 s swing (delay learned 0.403) with a cast before its hit; its own crit
+-- at +0.862 dropped, a stranger's at +1.043 shown as "later as your ... came with it"
+Test("a swing time learned at 0.403 s: a cast moves its hit to 0.866 s, and a hit at 1.04 isn't it", function()
+    NewGame({db = {swingAnims = {["3.22"] = {{d = 0.403, n = 30}}}}})
+    At(1, function() Swing(3.22); Cast(17364); Line("SPELL_DAMAGE"); Hit() end)
+    At(1.862, function() Hit(nil, nil, "CRITICAL") end) -- yours
+    At(2.043, function() Hit(nil, nil, "CRITICAL") end) -- someone else's
+    Run(4)
+    Eq(Count(Decisions("show"), "your Combat Log line"), 1, "Stormstrike's own hit")
+    Eq(Count(Decisions("show"), "your swing, 0.8"), 1, "the swing's hit at 0.866")
+    Eq(#Decisions("show"), 2, "nothing else")
+    Eq(Count(Decisions("drop"), "no Combat Log line"), 1, "the stranger's dropped")
+    -- the unhasted weapon as before: its cast-delayed hit at 0.998, a hit at 0.866 isn't it
+    NewGame({db = {swingAnims = {["3.70"] = {{d = 0.463, n = 30}}}}})
+    At(1, function() Swing(3.70); Cast(17364); Line("SPELL_DAMAGE"); Hit() end)
+    At(1.866, function() Hit() end) -- someone else's
+    At(1.996, function() Hit() end) -- yours
+    Run(4)
+    Eq(Count(Decisions("show"), "your swing, 0.9"), 1, "the swing's hit at 0.998")
+    Eq(#Decisions("show"), 2, "nothing else")
+end)
+
+------------------------------------------------------------------------
+-- (1.31.42) The 2026-11-30 logs (a 40-player battleground, the game's file beside them)
+------------------------------------------------------------------------
+Test("Windfury's line in a crowd: only the hit right after your line takes it", function()
+    -- 765497.585: the totem's line, a stranger's hit before it and the totem's own right after it
+    NewGame(); Shaman(true)
+    At(1, function() Swing(3.22) end)
+    At(1.035, function() Hit(); Line("SPELL_DAMAGE"); Hit(nil, nil, "CRITICAL") end)
+    Run(3)
+    Eq(Count(Decisions("show"), "your Combat Log line"), 1, "one hit takes the line")
+    Eq(Count(Decisions("show"), "CRITICAL"), 1, "the one right after the line")
+    -- 765464.055: the enchant's two lines; strangers' hits in their frame, none right after them
+    -- on that mob; the proc's own attacks 0.21 and 0.49 s later
+    NewGame(); Shaman(true)
+    At(1, function() Swing(3.22) end)
+    At(1.040, function() Hit(); Line("SPELL_DAMAGE"); Line("SPELL_DAMAGE"); Hit("nameplate2"); Hit() end)
+    At(1.250, function() Hit() end)
+    At(1.530, function() Hit() end)
+    Run(4)
+    Eq(Count(Decisions("show"), "your Combat Log line"), 0, "no stranger's hit takes a line")
+    Eq(Count(Decisions("show"), "your extra attack (Windfury)"), 2, "both attacks shown")
+    UnitClass = nil
+end)
+
+-- 767226.012: hasted swings only (3.22 s, 0.403 = 0.463 x 3.22 / 3.70); a stranger's hit 0.18 s
+-- after the proc's lines was taken in the slot at half of 0.403, and the proc's own 0.035 s later dropped
+Test("in a group Windfury's first slot goes by the weapon's unhasted delay", function()
+    NewGame({db = {swingAnims = {["3.70"] = {{d = 0.463, n = 30}}, ["3.22"] = {{d = 0.403, n = 30}}}}}); Shaman(true)
+    At(1, function() Swing(3.22); Line("SPELL_DAMAGE"); Line("SPELL_DAMAGE") end)
+    At(1.185, function() Hit() end) -- someone else's (the 1/60 s frame at 0.183)
+    At(1.230, function() Hit() end) -- yours (0.217)
+    At(1.490, function() Hit() end) -- yours (0.483)
+    Run(4)
+    Eq(Count(Decisions("show"), "your extra attack (Windfury)"), 2, "the two attacks")
+    Eq(Count(Decisions("show"), "[nameplate1 1.217"), 1, "the first one at 0.217")
+    Eq(Count(Decisions("drop"), "[nameplate1 1.183"), 1, "the stranger's at 0.183 dropped")
+    UnitClass = nil
+end)
+
+-- 767438.124: a stranger's hit in the wide late window after a cast, the swing's own not there
+Test("in a raid a learned swing time's cast-delayed hit is looked for only at its own moment", function()
+    local function Play(raid)
+        NewGame({db = {swingAnims = {["3.22"] = {{d = 0.403, n = 30}}}}}); Shaman(true); SIM.inRaid = raid
+        At(1, function() Swing(3.22); Cast(17364); Line("SPELL_DAMAGE"); Hit() end)
+        At(2.000, function() Hit() end) -- someone else's; the swing's own (+0.866) never came
+        Run(4)
+        return Count(Decisions("show"), "your swing")
+    end
+    Eq(Play(true), 0, "in a raid: not the swing's")
+    Eq(Play(false), 1, "in a party the wide window as before")
+    SIM.inRaid = nil
+    UnitClass = nil
+end)
+
 -- the 2026-11-10 18:53 log replayed with no such guard: 0.366 learned first, two swings at 0.46 lost
 Test("going by learned delays alone waits until they are well known; one inside the plain window changes nothing", function()
     NewGame({db = {swingAnims = {["3.10"] = {{d = 0.366, n = 3}}, ["3.60"] = {{d = 0.464, n = 30}},
@@ -3670,6 +3873,30 @@ Test("a spell cast with its cast bar doesn't use up the game's proc; the next in
     Eq(ProcsUp(), "", "the bolt after an abandoned cast bar uses it")
 end)
 
+-- (1.31.36) Found reading the code, 2026-11-23: the cast bar remembered was cleared only with a
+-- proc up, so with the cast GUID hidden (the name rule) a hard-cast bolt that ended before the
+-- proc made the instant bolt after it one that "had a cast bar"
+Test("a hard cast that ended before the proc says nothing about the instant cast after it (cast GUID hidden)", function()
+    NewGame()
+    SIM.spells[403] = {name = "Lightning Bolt", harmful = true}
+    local function Bolt() SIM.Fire("UNIT_SPELLCAST_SUCCEEDED", "player", nil, 403) end -- no GUID given
+    At(1, function() SIM.Fire("UNIT_SPELLCAST_START", "player", nil, 403) end) -- a hard-cast bolt, no proc up
+    At(3.5, function() Bolt() end)
+    At(5, function() Feed("SPELL_CAST", SIM.Secret("Maelstrom Ready!")) end) -- the 5th stack
+    At(7, function() Bolt(); HiddenRemove() end) -- the instant bolt, 6 s after that cast bar began
+    Run(8)
+    Eq(ProcsUp(), "", "the instant bolt used the proc up")
+    -- with the proc up the name rule still holds: the hard cast's own end doesn't use it
+    At(10, function() Feed("SPELL_CAST", SIM.Secret("Maelstrom Ready!")) end)
+    At(11, function() SIM.Fire("UNIT_SPELLCAST_START", "player", nil, 403) end)
+    At(13.5, function() Bolt(); HiddenRemove() end)
+    Run(14)
+    Eq(ProcsUp(), "game", "a bolt with its cast bar, the GUID hidden: the proc stays")
+    At(15, function() Bolt(); HiddenRemove() end) -- then the instant one
+    Run(16)
+    Eq(ProcsUp(), "", "and the next instant bolt uses it")
+end)
+
 ------------------------------------------------------------------------
 -- (1.31.32) The 2026-11-22 08:58 log with the game's file, 100259.999: Cure Disease on oneself
 -- took a mob's disease off 23.6 s after "Maelstrom Ready!" showed; the feed's SPELL_AURA_END_HARMFUL,
@@ -3774,6 +4001,45 @@ Test("a Shock using up another buff leaves the game's proc up while the proc's s
     Run(12)
     Eq(ProcsUp(), "", "Lightning Bolt costs mana again: ended")
     Ok(Logged("costs mana again"), "and the log says so")
+end)
+
+-- (1.31.37) The 2026-11-23 17:55 log with the game's file: the notice at 213856.002 as a fight
+-- ended; a boss pulled, the encounter restriction hid the buffs (213885.433) and Maelstrom Weapon
+-- ran out 0.58 s later (213886.012: two feed aura ends, a hidden removal, no cast); the text
+-- stayed 12.5 s with 0-4 stacks. Lightning Bolt read as costing mana again 7 ms after.
+Test("stacks that run out with buffs hidden and no cast end the text once the proc's spell costs mana again", function()
+    NewGame({db = {maelstromSeen = true, procSpell = {id = 15208, name = "Lightning Bolt"}}})
+    local cost = {[8042] = 105, [15208] = 215}
+    local Notice = ProcCosts(cost)
+    local s = {hidden = false, stacks = 5}
+    Maelstrom(s)
+    local function AuraGone() Feed("SPELL_AURA_END", SIM.Secret("a buff")); HiddenRemove() end
+    At(1, Notice) -- the 5th stack: Lightning Bolt free from here
+    At(20, function() s.hidden = true; SIM.Fire("ADDON_RESTRICTION_STATE_CHANGED", 1, 1) end) -- the boss is pulled
+    At(22, AuraGone) -- another buff of yours runs out: the bolt still free
+    Run(23)
+    Eq(ProcsUp(), "game", "an aura gone, Lightning Bolt still free: up")
+    Ok(Logged("still costs no mana after an aura of yours went"), "and the log says why")
+    At(25, function() s.stacks = nil; cost[15208] = 215; AuraGone() end) -- the stacks run out, hidden
+    Run(25.2)
+    Eq(ProcsUp(), "", "the stacks gone with no cast: ended a frame later, not 12 s on")
+    Ok(Logged("costs mana again"), "and the log says so")
+    -- at the 30 s with buffs hidden: the cost is asked there too (the stacks went with no aura event seen)
+    s.stacks = 5
+    At(40, Notice)
+    At(50, function() s.stacks = nil; cost[15208] = 215 end)
+    Run(69.5)
+    Eq(ProcsUp(), "game", "nothing seen to go: up until its 30 s")
+    Run(70.5)
+    Eq(ProcsUp(), "", "at the 30 s, hidden, Lightning Bolt at a cost: ended")
+    -- a player whose proc's spell was never learned: as before, kept while buffs can't be read
+    ForeverFloatingTextDB.procSpell = nil
+    s.stacks = 5
+    At(80, function() Feed("SPELL_CAST", SIM.Secret("Maelstrom Ready!")) end)
+    At(85, function() s.stacks = nil; AuraGone() end)
+    Run(111)
+    Eq(ProcsUp(), "game", "no spell learned: nothing to ask, the text stays while hidden")
+    C_Secrets, C_UnitAuras = nil, nil
 end)
 
 Test("the proc's spell is kept over a /reload; never learned, or freed by something else, it decides nothing", function()

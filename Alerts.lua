@@ -485,12 +485,80 @@ function FFT:OnWindfury()
     self:ShowAlert("Windfury!")
 end
 
+-- (1.31.39) Hand of Justice (a trinket): its proc is SPELL_EXTRA_ATTACKS 15601 "Hand of Justice"
+-- with one extra swing 0.007-0.018 s later in the game's file (the author's 2026-11-24 17:11
+-- dungeon file: 14 procs, set off by a swing, a Stormstrike or Windfury Weapon's attacks). An
+-- addon gets no spell name: the combat text feed's EXTRA_ATTACKS notice comes for every extra
+-- attack proc of yours, its value secret (54 notices for 54 such procs, Windfury Totem's, in the
+-- author's 2026-11-13 dungeon log), and the extra swing as a second PLAYER_SWING
+-- (Core.lua SWING_QUICK.MarkExtra). So the proc is told by the trinket being worn.
+-- The only other extra attack a shaman gets is Windfury Totem's, and only below rank 3: its rank 3
+-- (cast 10614) gives its attack as a "Windfury Totem" hit of its own (SPELL_DAMAGE 10610), never
+-- an extra attack (89 casts in the author's files of 2026-11-22 to 24, no other SPELL_EXTRA_ATTACKS
+-- of the author's than these 14), while ranks 1 and 2 gave extra attacks (2026-11-11 and 2026-11-13 logs).
+-- So with the trinket on, an extra attack is its proc unless your last Windfury Totem was a lower
+-- rank. Not known: another shaman's lower-rank totem in your group.
+local HOJ_SPELL = 15601        -- its proc's spell, whose name is the item's (the game's file)
+local WF_TOTEM_TOP = 10614     -- Windfury Totem rank 3, the author's cast in every file since 2026-11-22
+local HOJ_SAME = 0.3           -- seconds: the feed's notice and the extra swing of one proc show once
+local lowTotemAt, hojAt        -- when you last cast a lower-rank Windfury Totem; the last alert
+
+-- Hand of Justice in a trinket slot (13, 14). Matched by its name, the name the game gives the
+-- proc's spell: its item ID on Forever isn't known (Forever's main hand read 279480, 2026-11-14
+-- log, no classic ID), and the name is the client's own language either way.
+local function WearsHandOfJustice()
+    if not (GetInventoryItemID and C_Item and C_Item.GetItemNameByID) then return false end
+    local want = Plain(C_Spell.GetSpellName(HOJ_SPELL))
+    if type(want) ~= "string" then return false end
+    for slot = 13, 14 do
+        local ok, id = pcall(GetInventoryItemID, "player", slot)
+        id = ok and Plain(id)
+        if type(id) == "number" then
+            local okName, name = pcall(C_Item.GetItemNameByID, id)
+            if okName and Plain(name) == want then return true end
+        end
+    end
+    return false
+end
+
+-- Whether your extra attack now is Hand of Justice's (Core.lua SWING_QUICK.MarkExtra asks too)
+function FFT.ExtraIsHandOfJustice()
+    return not lowTotemAt and WearsHandOfJustice()
+end
+
+function FFT:OnHandOfJustice(from)
+    local db = self.db
+    local now = GetTime()
+    if hojAt and now - hojAt < HOJ_SAME then return end
+    hojAt = now
+    local on = db and db.enabled and db.showHandOfJustice
+    Log("Hand of Justice proc (%s, alert %s)", from, on and "shown" or "off")
+    if on then self:ShowAlert("Hand of Justice!") end
+end
+
+-- The feed's EXTRA_ATTACKS notice (Incoming.lua OnCombatText)
+function FFT:OnExtraAttacksNotice()
+    if FFT.ExtraIsHandOfJustice() then self:OnHandOfJustice("the combat text feed's notice") end
+end
+
+-- your Windfury Totem's rank: a cast of the spell named as rank 3 that isn't rank 3
+local totemCasts = CreateFrame("Frame")
+totemCasts:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+totemCasts:SetScript("OnEvent", function(_, _, _, _, spellID)
+    local id = Plain(spellID)
+    if type(id) ~= "number" then return end
+    local name, top = Plain(C_Spell.GetSpellName(id)), Plain(C_Spell.GetSpellName(WF_TOTEM_TOP))
+    if type(top) ~= "string" or name ~= top then return end
+    lowTotemAt = (id ~= WF_TOTEM_TOP) and GetTime() or nil
+end)
+
 function FFT:TestAlerts()
     C_Timer.After(0.2, function() FFT:ShowAlert("Overpower!") end)
     C_Timer.After(0.8, function() FFT:ShowAlert("Clearcasting!") end)
     if self.db.showCombatState then C_Timer.After(1.4, function() FFT:OnCombatState(true) end) end
     if self.db.showKills then C_Timer.After(2.0, function() FFT:OnKillingBlow() end) end
     if self.db.showWindfury then C_Timer.After(3.8, function() FFT:OnWindfury() end) end
+    if self.db.showHandOfJustice then C_Timer.After(4.4, function() FFT:ShowAlert("Hand of Justice!") end) end
     if self.db.showAuras then self:TestBuffs() end
 end
 

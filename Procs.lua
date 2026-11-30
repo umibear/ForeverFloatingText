@@ -137,6 +137,10 @@ local function GameStays(r)
     if up == true then return PROC_MAX, "Maelstrom Weapon at 5 stacks still on you" end
     if up == false then return nil end
     if GetTime() - r.shownAt >= HELD_MAX then return nil end
+    -- (1.31.37) unreadable, but the proc's spell at a cost again says the stacks are gone (CostLookSoon)
+    local p = ProcSpell()
+    local cost = p and ManaCost(p.id)
+    if cost and cost > 0 then return nil, ("your buffs can't be read, and %s costs mana again"):format(p.name) end
     return PROC_MAX, "your buffs can't be read now"
 end
 local SAME_FRAME = 0.002     -- events of one frame share one GetTime()
@@ -207,7 +211,7 @@ local function Arm(r, key, seconds)
         if r.ends ~= ends then return end
         local more, why
         if key == "game" then more, why = GameStays(r) end
-        if not more then return FFT:ProcEnd(key, "its time is up") end
+        if not more then return FFT:ProcEnd(key, why or "its time is up") end
         Log("proc %s stays (%s, %.0f s after it showed)", key, why, GetTime() - r.shownAt)
         Arm(r, key, more)
     end)
@@ -259,6 +263,8 @@ function FFT:ProcsUp()
     return out
 end
 
+local GameGone -- the look at Ready! while your buffs can be read (below)
+
 -- The game's notice (Incoming.lua OnCombatText, kind SPELL_CAST)
 function FFT:OnProcNotice()
     local db = self.db
@@ -271,6 +277,9 @@ function FFT:OnProcNotice()
     Log("proc notice <%s>", S(name))
     if not (db.enabled and db.showGameProcs) then return end
     self:ProcShow("game", FFT.Color("colorProc"), nil, "%s", {name}, PROC_MAX)
+    -- (1.31.35) a look once the notice has settled: one that fell within SETTLE of it was skipped,
+    -- and with no buff of yours changing after it none would follow before the 30 s
+    C_Timer.After(SETTLE + 0.05, function() GameGone() end)
     -- (1.31.33) which spell it frees: looked for once the frame's costs are in, and a moment later
     C_Timer.After(0, FFT.ProcLearnSpell)
     C_Timer.After(0.25, FFT.ProcLearnSpell)
@@ -354,6 +363,44 @@ local function Used()
     ByForm()
 end
 
+-- (1.31.37) Stacks that run out while your buffs can't be read, with no cast using them. The
+-- author's 2026-11-23 17:55 log with the game's file (a dungeon, "the maelstrom text even i didnt
+-- have all buffs up"): the notice at 213856.002 as a fight ended, 5 stacks read after it; a boss
+-- was pulled and the encounter restriction hid the buffs (213885.433, the author not yet in
+-- combat); Maelstrom Weapon ran out 0.58 s later (213886.012: two feed aura ends and a hidden
+-- UNIT_AURA removal, no cast; the file 18:34:00.971, 30.01 s after its last refresh), and the text
+-- stayed 12.5 s with 0-4 stacks, until the next 5th stack's notice. Of that run's 94 procs the
+-- one not ended in the moment the file removes it.
+-- What says it while hidden: the proc's spell costs mana again. That log: "Lightning Bolt 0, was
+-- 215" from the notice on, no watched spell free 7 ms after the stacks went (213886.019). The
+-- cost goes with the stacks, not with the game's Ready! buff: in the game's files of four earlier
+-- recordings the bolt after a hard-cast Healing Wave had dropped Ready! was still cast for no
+-- mana, 4 of 4. So, for a Maelstrom player whose buffs can't be read: an aura of yours gone
+-- (UNIT_AURA's hidden removal, the feed's buff end) in a frame with no cast for `Used` to decide,
+-- and the proc's spell, asked by its ID a frame later, at a cost = the text ends; free = stays
+-- (Clearcasting up keeps it: the safe side). Also asked at the 30 s (GameStays).
+local costLook = {pending = false}
+local function CostLookSoon()
+    if costLook.pending or not Find("game") then return end
+    costLook.pending = true
+    local t = GetTime()
+    C_Timer.After(0, function()
+        costLook.pending = false
+        local r = Find("game")
+        if not r or r.fading or GetTime() - r.shownAt < SETTLE then return end
+        if math.abs(lastUse.t - t) <= SAME_FRAME then return end -- a cast of yours in that frame: decided there
+        if not MaelstromSeen() or HasReady() ~= nil then return end -- readable: the stacks say it (GameGone)
+        local p = ProcSpell()
+        local cost = p and ManaCost(p.id)
+        if cost == 0 then
+            return Log("proc game stays: %s still costs no mana after an aura of yours went with no cast", p.name)
+        end
+        if cost then
+            FFT:ProcEnd("game", ("an aura of yours went with no cast using it, and %s costs mana again"):format(p.name))
+        end
+    end)
+end
+
 -- (1.31.6) The feed's SPELL_AURA_END (Alerts.lua OnAuraNotice) counts as a removal too. The author's
 -- 09:01 / 09:35 recordings: a Lightning Bolt using the proc came with the feed's "aura ended" in its
 -- frame 11 of 11; once (90392.630) UNIT_AURA's removal came only 0.10 s later, a frame of its own
@@ -377,12 +424,26 @@ function FFT.NoteProcAuraRemoved(harmful)
     end
     feedEnd.buff, lastRemoval = t, t
     Used()
+    CostLookSoon() -- (1.31.37) with no cast in the frame: the proc's spell's cost says whether the stacks went
 end
 
 -- (1.31.8) While your buffs can be read: the notice goes once Ready! is no longer on you (run out
 -- after the fight, or used unseen; the author, 2026-11-12: the text stayed out of combat after the
--- buff dropped). Checked on UNIT_AURA and 0.5 s after combat.
-local function GameGone()
+-- buff dropped). Checked on UNIT_AURA and, until 1.31.38, 0.5 s after combat.
+-- (1.31.35) Also when an addon restriction ends, and once a notice has settled (FFT:OnProcNotice).
+-- The author, 2026-11-23, no log: the text up out of combat with no buff left on him. Out of
+-- combat isn't "buffs readable": they are hidden under the combat, encounter, challenge mode and
+-- PvP match restrictions (SecretPredicatesDocumentation.lua, SecretWhenAurasRestricted), and with
+-- no buff left no UNIT_AURA follows, so the one look 0.5 s after combat was the last before the
+-- 30 s. The game says when a restriction ends: ADDON_RESTRICTION_STATE_CHANGED(type, state),
+-- "fired before a restriction becomes active, or after it is deactivated"
+-- (RestrictedActionsDocumentation.lua). Every one is logged.
+-- (1.31.38) The look 0.5 s after combat is gone. The author's two dungeon logs of 2026-11-23
+-- (17:55 and 19:40, with the game's files): the Combat restriction's end came in
+-- PLAYER_REGEN_ENABLED's moment at all 96 fight ends, the Encounter one's with each of the file's
+-- 19 boss fights, and buffs were readable a frame after the last of the two ended (hidden after
+-- combat's end with the encounter still on, 213178.610), so the later look found nothing new.
+function GameGone()
     local r = Find("game")
     if not r or r.fading or GetTime() - r.shownAt < SETTLE then return end
     if MaelstromSeen() and HasReady() == false then
@@ -390,27 +451,68 @@ local function GameGone()
     end
 end
 
+-- a restriction's or a state's name for the log, from the game's own lists
+local function EnumName(list, value)
+    for name, v in pairs(Enum and Enum[list] or {}) do
+        if v == value then return name end
+    end
+    return tostring(value)
+end
+
 local watch = CreateFrame("Frame")
 watch:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 watch:RegisterUnitEvent("UNIT_SPELLCAST_START", "player")
 watch:RegisterUnitEvent("UNIT_AURA", "player")
 watch:RegisterEvent("PLAYER_REGEN_ENABLED")
-watch:SetScript("OnEvent", function(_, event, _, a2, a3)
+pcall(watch.RegisterEvent, watch, "ADDON_RESTRICTION_STATE_CHANGED") -- (1.31.35) no error in a game without it
+watch:SetScript("OnEvent", function(_, event, a1, a2, a3)
+    if event == "ADDON_RESTRICTION_STATE_CHANGED" then
+        local kind, state = Plain(a1), Plain(a2)
+        local inactive = Enum and Enum.AddOnRestrictionState and Enum.AddOnRestrictionState.Inactive or 0
+        local name = EnumName("AddOnRestrictionType", kind)
+        Log("addon restriction %s: %s", name, EnumName("AddOnRestrictionState", state))
+        if state ~= inactive then return end
+        -- with no text up: only until Maelstrom Weapon was once seen on you (its stacks stay after a fight)
+        if not Find("game") and FFT.db and FFT.db.maelstromSeen then return end
+        -- a frame later: the game's answers about restrictions aren't final while it sends this
+        C_Timer.After(0, function()
+            MaelstromSeen()
+            if not Find("game") then return end
+            LogBuffs(name .. " restriction over, proc game up")
+            GameGone()
+        end)
+        return
+    end
     if event == "UNIT_SPELLCAST_START" then
         local name = Plain(a3) and Plain(C_Spell.GetSpellName(Plain(a3)))
         if type(name) == "string" then CastBars()[name] = true end
         -- (1.31.24) this cast has a cast bar (its castGUID, UNIT_SPELLCAST_START's second value)
         form.barGuid, form.barName, form.barAt = Plain(a2), name, GetTime()
+        Log("cast bar starts: %s, its cast GUID %s", tostring(name), form.barGuid ~= nil and "readable" or "hidden")
         return
     end
+    -- (1.31.36) Whether this cast had the cast bar remembered is settled at its end, a row up or
+    -- not, and the memory goes with it. Before, it was cleared only with a row up (the return
+    -- below came first): a hard cast that ended with no row left its memory, and by the name
+    -- rule an instant cast of that spell within 10 s "had a cast bar". Found reading the code,
+    -- 2026-11-23, in no log: the name rule is only for a hidden GUID, not yet seen, so each
+    -- match is logged with the rule that made it.
+    local barAge, barRule
+    if event == "UNIT_SPELLCAST_SUCCEEDED" and form.barAt ~= nil then
+        local guid, id = Plain(a2), Plain(a3)
+        local name = id and Plain(C_Spell.GetSpellName(id))
+        if guid ~= nil and form.barGuid == guid then
+            barRule = "its cast GUID"
+        elseif guid == nil and form.barGuid == nil and form.barName == name and GetTime() - form.barAt <= 10 then
+            barRule = "its name, the cast GUID hidden"
+        end
+        if barRule then
+            barAge, form.barAt = GetTime() - form.barAt, nil
+            Log("your %s had a cast bar (%.2f s, told by %s)", tostring(name), barAge, barRule)
+        end
+    end
     if event == "PLAYER_REGEN_ENABLED" then
-        -- stacks stay after a fight: learned there (0.5 s after, as Alerts.lua reads your buffs: right
-        -- at PLAYER_REGEN_ENABLED they may still be hidden)
-        C_Timer.After(0.5, function()
-            MaelstromSeen()
-            if Find("game") then LogBuffs("after combat, proc game up") end
-            GameGone()
-        end)
+        -- (1.31.38) no look at your buffs from here: the Combat restriction's end is that moment (above)
         if #rows == 0 then return end
         FFT:ProcEnd("stormstrike", "you left combat") -- it stays ready, but it's no proc any more
         return
@@ -439,15 +541,12 @@ watch:SetScript("OnEvent", function(_, event, _, a2, a3)
         -- ended in its frame) but Maelstrom Weapon stayed at 5 stacks, and the next Lightning Bolt,
         -- 25 s later, was still instant and took them (16425.601). The text had ended at the heal:
         -- 5 stacks, the bolt ready, nothing on screen. Told by the cast's own GUID, the same at its
-        -- start and its end; when the game hides it, by the spell's name within 10 s of its start.
-        local guid = Plain(a2)
-        local hadBar = form.barAt ~= nil and ((guid ~= nil and form.barGuid == guid)
-            or (guid == nil and form.barGuid == nil and form.barName == name and GetTime() - form.barAt <= 10))
-        if hadBar then
+        -- start and its end; when the game hides it, by the spell's name within 10 s of its start
+        -- (settled above, 1.31.36).
+        if barRule then
             if Find("game") then
-                Log("proc game stays: your %s had a cast bar (%.2f s), so it didn't use the proc", tostring(name), GetTime() - form.barAt)
+                Log("proc game stays: your %s had a cast bar (%.2f s), so it didn't use the proc", tostring(name), barAge)
             end
-            form.barAt = nil
             return
         end
         lastUse = {t = GetTime(), name = type(name) == "string" and name or "cast"}
@@ -471,6 +570,7 @@ watch:SetScript("OnEvent", function(_, event, _, a2, a3)
         end
         lastRemoval = t
         Used()
+        CostLookSoon() -- (1.31.37)
     end
 end)
 
