@@ -322,6 +322,7 @@ end
 FFT.probe = {lines = 0}
 local function StartSavedLog(reason)
     FFT.probe.lines = 0
+    FFT.probe.spells = nil -- (1.31.43) each spell's levels once per recording (FFT.Probe.Spell)
     ForeverFloatingTextLog = ForeverFloatingTextLog or {}
     ForeverFloatingTextLog.lines = ForeverFloatingTextLog.lines or {}
     ForeverFloatingTextLog.recording = true
@@ -446,6 +447,20 @@ local function ThreatRose(st)
     return false
 end
 
+-- (1.31.44) Threat isn't read while "Enable" is off, so a mob's last reading may be from before
+-- it was turned off: every nameplate starts again from the threat now, as a new nameplate does.
+-- Else the first update after it's turned on would be a rise since that old reading, and would
+-- vouch for whatever hit came with it.
+function FFT.FreshThreat()
+    FFT.threatStale = nil
+    local list = {}
+    for plate, st in pairs(plates) do list[#list + 1] = {plate, st.unit} end
+    for _, p in ipairs(list) do
+        plates[p[1]] = nil
+        PlateState(p[1], p[2])
+    end
+end
+
 ------------------------------------------------------------------------
 -- Text display
 ------------------------------------------------------------------------
@@ -494,6 +509,119 @@ local function Release(t)
     table.insert(t.onTop and holder.top.pool or pool, t)
 end
 
+------------------------------------------------------------------------
+-- Names in other alphabets (1.31.46)
+------------------------------------------------------------------------
+-- A text drawn with one font file shows squares for the letters the file lacks: a Russian
+-- player's name in a heal's text with Friz Quadrata (the author, 2026-12-05). So a readable text
+-- is looked at before its font is set: with Cyrillic, Korean or Chinese letters in it, the whole
+-- text is set with that alphabet's file (those files have Latin letters and digits too). Every
+-- other text is set as before, by the chosen file.
+-- The files are the game's stock ones (Blizzard_Fonts_Shared, Shared/Fonts.xml and
+-- Mainline/Fonts.xml: SystemFont_Med1 pairs FRIZQT__.TTF with 2002.TTF, ARKai_T.ttf, blei00d.TTF
+-- and FRIZQT___CYR.TTF; the number fonts pair ARIALN.TTF with itself for Russian; the quest fonts
+-- pair MORPHEUS with MORPHEUS_CYR.TTF; no family there uses Skurri, so it gets Friz Quadrata's).
+-- Each file is tried once on a text never shown, and left out if the game can't use it.
+-- Not by a font family of the addon's own (CreateFontFamily, a file per alphabet, set with
+-- SetFontObject), which would cover a name the addon can't read too: the first draft did that
+-- for every text, and in the author's game sizes changed and the chosen font didn't stay
+-- (2026-12-05). Nor are the files asked of the game's font objects: there one had its Russian
+-- file replaced by a font with no Cyrillic letters. A hidden name keeps the chosen file.
+FFT.ALPHABETS = {"korean", "simplifiedchinese", "traditionalchinese", "russian"}
+FFT.STOCK_FONTS = {korean = "Fonts\\2002.TTF", simplifiedchinese = "Fonts\\ARKai_T.ttf",
+    traditionalchinese = "Fonts\\blei00d.TTF", russian = "Fonts\\FRIZQT___CYR.TTF"}
+-- the Russian file of a chosen font that has its own (by the font's path in capitals)
+FFT.RUSSIAN_FONTS = {["FONTS\\ARIALN.TTF"] = "Fonts\\ARIALN.TTF", ["FONTS\\MORPHEUS.TTF"] = "Fonts\\MORPHEUS_CYR.TTF"}
+-- A UTF-8 letter's first byte tells its alphabet: Cyrillic (U+0400-04FF) starts with 208-211,
+-- Korean syllables (U+AC00-D7A3) with 234-237, Chinese characters (U+4E00-9FFF) with 228-233.
+-- The two Chinese alphabets share their characters: the simplified file is used for both.
+FFT.ALPHABET_BYTES = {{"russian", "[\208-\211]"}, {"korean", "[\234-\237]"}, {"simplifiedchinese", "[\228-\233]"}}
+FFT.fonts = {files = {}, said = {}, ok = {}}
+
+-- Can the game use this font file? Tried once a file, on a text that is never shown (SetFont is
+-- RequiresValidFontAsset and returns `success`: SimpleFontStringAPIDocumentation). Good for the
+-- game's own files, which are always in memory. A file in an addon's folder is another matter
+-- (the author's 2026-12-07 recordings): the game reads it only for a text that is shown and has
+-- a text, and SetFont says no on every text until then.
+function FFT.FontFileOk(file)
+    local F = FFT.fonts
+    if F.ok[file] == nil then
+        if not F.scratch then F.scratch = UIParent:CreateFontString(nil, "BACKGROUND") end
+        local ok, set = pcall(F.scratch.SetFont, F.scratch, file, 12, "")
+        F.ok[file] = (ok and set) and true or false
+    end
+    return F.ok[file]
+end
+
+-- The other alphabets' files to go with a chosen font, worked out once a font
+function FFT.AlphabetFiles(font)
+    local F = FFT.fonts
+    local files = F.files[font]
+    if files then return files end
+    files = {}
+    local said = {}
+    for _, alphabet in ipairs(FFT.ALPHABETS) do
+        local file = FFT.STOCK_FONTS[alphabet]
+        if alphabet == "russian" then file = FFT.RUSSIAN_FONTS[font:upper()] or file end
+        if FFT.FontFileOk(file) then
+            files[alphabet] = file
+            said[#said + 1] = alphabet .. " " .. file
+        else
+            said[#said + 1] = alphabet .. " " .. file .. " (the game can't use it)"
+        end
+    end
+    F.files[font], F.said[font] = files, table.concat(said, ", ")
+    Log("fonts for other alphabets, with %s: %s", font, F.said[font])
+    return files
+end
+
+function FFT.FontsStatus()
+    local font = db and db.font or FFT.DEFAULTS.font
+    FFT.AlphabetFiles(font)
+    return FFT.fonts.said[font]
+end
+
+-- The alphabet of a readable text's letters, when not the roman one. sample: a text, or the list
+-- of a formatted text's values; a hidden one says nothing.
+function FFT.AlphabetOf(sample)
+    if IsSecret(sample) then return nil end
+    if type(sample) == "table" then
+        for i = 1, #sample do
+            local alphabet = FFT.AlphabetOf(sample[i])
+            if alphabet then return alphabet end
+        end
+        return nil
+    end
+    if type(sample) ~= "string" or not sample:find("[\208-\237]") then return nil end
+    for _, a in ipairs(FFT.ALPHABET_BYTES) do
+        if sample:find(a[2]) then return a[1] end
+    end
+end
+
+-- Sets a text's font. sample (optional): the text about to be set, or its values: with letters of
+-- another alphabet it's set with that alphabet's file. Else by the chosen file (the game's
+-- standard font when that file can't be used), as before 1.31.46.
+function FFT.SetFont(t, font, size, outline, sample)
+    local alphabet = sample ~= nil and FFT.AlphabetOf(sample)
+    if alphabet then
+        local file = FFT.AlphabetFiles(font)[alphabet]
+        if file and t:SetFont(file, size, outline) then return end
+    end
+    if not t:SetFont(font, size, outline) then
+        t:SetFont(STANDARD_TEXT_FONT, size, outline)
+    end
+end
+
+-- /fft names: "Name" in Russian, Korean and Chinese, each in a text of its own, to see the fonts
+-- at work (as UTF-8 bytes: this file stays plain ASCII)
+function FFT:TestNames()
+    local names = {"\208\152\208\188\209\143", "\236\157\180\235\166\132", "\229\144\141\229\173\151"}
+    for i, name in ipairs(names) do
+        C_Timer.After((i - 1) * 0.5, function() self:Show(nil, "+500 " .. name, {0.2, 1, 0.2}) end)
+    end
+    Print("fonts for other alphabets: " .. FFT.FontsStatus())
+end
+
 -- plate: a nameplate frame, or nil for mid-screen (test mode)
 -- opts (optional): fmt + args for SetFormattedText (takes hidden values too),
 --   anchorX/anchorY for a fixed spot on screen, key to stack texts by, scale for the size,
@@ -504,9 +632,10 @@ function FFT:Show(plate, text, color, crit, opts)
     local outline = opts and opts.outline or db.outline
     local base = opts and opts.size or db.size
     local size = base * (crit and db.critScale or 1) * (opts and opts.scale or 1)
-    if not t:SetFont(font, size, outline) then
-        t:SetFont(STANDARD_TEXT_FONT, size, outline)
-    end
+    -- (1.31.46) by the text's letters when they're another alphabet's (FFT.SetFont)
+    local sample = text
+    if opts and opts.fmt then sample = opts.args end
+    FFT.SetFont(t, font, size, outline, sample)
     t:SetTextColor(color[1], color[2], color[3])
     if opts and opts.fmt then
         t:SetFormattedText(opts.fmt, unpack(opts.args))
@@ -965,6 +1094,30 @@ function SWING_QUICK.DelaysFor(key)
                 if not dup then out[#out + 1] = scaled end
             end
         end
+    end
+    -- (1.31.47) None seen lately: from the weapon's nearest slower learned swing time. The saved
+    -- delays are the main-hand weapon's own since 1.31.16 (swingWeapon), so "seen in the last
+    -- minute" is no longer what says they are this weapon's. The author's 2026-12-06 log, from
+    -- its reload at 12:13:42 (a party of two, where nothing is learned): a new weapon, 3.30 s,
+    -- with delays learned only under a haste buff (2.87 s 0.404, 2.21 s 0.309) that was gone by
+    -- then. Its Flurry swings, 2.54 s, hit after 0.353-0.360 s (0.404 x 2.54 / 2.87 = 0.358),
+    -- 0.764-0.767 with a cast, 0.847-0.857 after a proc, and 1.95 s ones after 0.270-0.272 (0.309
+    -- x 1.95 / 2.21): 0 of 43 swings took their hit, a Parry at +0.360 among them (1235323.499).
+    -- Only from a slower one: haste and Flurry scale the delay, a slow lengthens the swing and
+    -- leaves it (SWING_QUICK.LateInWindow). The 2026-11-30 16:57 log replayed with any nearest
+    -- one: "weapon 3.81s" (3.70 s slowed), its own hit at +0.462 as unslowed, and a center at
+    -- 0.463 x 3.81 / 3.70 made a stranger's at +0.475 "as close": both dropped (762486.991).
+    -- Not without a weapon's item ID: the list may then hold several weapons' swings.
+    if #out == 0 and db.swingWeapon and db.swingAnims then
+        local near, nearS
+        for k, list in pairs(db.swingAnims) do
+            local ks = tonumber(k)
+            if ks and ks > s and type(list) == "table" and s / ks >= 0.6
+                and SWING_QUICK.Anims(k) and (not nearS or ks < nearS) then
+                near, nearS = k, ks
+            end
+        end
+        for _, d in ipairs(near and SWING_QUICK.Anims(near) or {}) do out[#out + 1] = d * s / nearS end
     end
     table.sort(out)
     return #out > 0 and out or nil
@@ -2424,14 +2577,44 @@ function FFT:ClogStart()
     end
 end
 
--- 1.17.0: kept on every 2 seconds. Before,
--- only at login and as a fight started: a Combat Log window hidden mid-fight (a chat tab clicked)
--- turned the lines off until the next fight, and every hit in between went to the fallback.
-function FFT:ClogKeepOn()
+-- 1.17.0: kept on. Before, only at login and as a fight started: a Combat Log window hidden
+-- mid-fight (a chat tab clicked) turned the lines off until the next fight, and every hit in
+-- between went to the fallback.
+-- seenBy: what noticed, for the log ("the switch": FFT:ClogHook, "the fight's check": FFT:ClogFight)
+function FFT:ClogKeepOn(seenBy)
     if not (db and db.enabled and db.useCombatLog and clog.mode) then return end
     if Plain(C_CombatLog.AreFilteredEventsEnabled()) == false then
         local ok = pcall(C_CombatLog.SetFilteredEventsEnabled, true)
-        Log("Combat Log messages had gone off (its window hid?): turned back on (%s)", ok and "ok" or "error")
+        Log("Combat Log messages had gone off (its window hid?): turned back on (%s), seen by %s",
+            ok and "ok" or "error", seenBy or "a check")
+    end
+end
+
+-- (1.31.44) No look every 2 seconds all session any more (1.17.0 - 1.31.43). The lines go off by a
+-- call: the game's own code turns them off as the Combat Log window hides (Blizzard_CombatLog.lua,
+-- the window's OnHide: C_CombatLog.SetFilteredEventsEnabled(false), its only caller with false).
+-- So that call is heard, after it as hooksecurefunc does, and the lines are turned on again a
+-- frame later, once the game's own script is through. Not yet seen in game: until a log shows
+-- every "had gone off" line "seen by the switch", a fight keeps the old look (FFT:ClogFight), and
+-- a fight's start still checks (FFT:ClogStart).
+function FFT:ClogHook()
+    if clog.hooked or not hooksecurefunc or type(C_CombatLog.SetFilteredEventsEnabled) ~= "function" then return end
+    clog.hooked = true
+    hooksecurefunc(C_CombatLog, "SetFilteredEventsEnabled", function(on)
+        if (not IsSecret(on) and on) or clog.pending then return end
+        clog.pending = true
+        C_Timer.After(0, function()
+            clog.pending = false
+            FFT:ClogKeepOn("the switch")
+        end)
+    end)
+end
+
+-- The old look every 2 seconds, only while a fight lasts (see FFT:ClogHook)
+function FFT:ClogFight(on)
+    if clog.ticker then clog.ticker:Cancel(); clog.ticker = nil end
+    if on and db and db.enabled and db.useCombatLog and clog.mode then
+        clog.ticker = C_Timer.NewTicker(2, function() FFT:ClogKeepOn("the fight's check") end)
     end
 end
 
@@ -2520,17 +2703,23 @@ end
 local ORDER_OLDEST = (Enum and Enum.CombatLogMessageOrder and Enum.CombatLogMessageOrder.Oldest) or 1
 local lastReplay = 0
 
--- (1.31.13) A probe for what isn't known yet, log only and only while /fft debug records: what is
--- a Combat Log line's text to an addon? COMBAT_LOG_MESSAGE's message is "a preformatted combat log
--- message protected by a |K string wrapper" (CombatLogSecureDocumentation.lua). Its type, whether
--- it is a secret value, its length and start when it isn't, and whether a font string takes it (one
--- made for this, never shown): the first 5 lines of a recording and (1.31.14) the first 2 of every
--- fight after, as the first answer scrolled out of the saved log (2026-11-13 20:11).
+-- (1.31.13) What is a Combat Log line's text to an addon? COMBAT_LOG_MESSAGE's message is "a
+-- preformatted combat log message protected by a |K string wrapper"
+-- (CombatLogSecureDocumentation.lua). The author's 2026-11-14 and 2026-11-30 logs: a plain string,
+-- not a secret value, 6 to 9 characters, `|Ky1018|k`, a token the game fills in when it draws it,
+-- and a font string's SetText took it (one never shown). So a line's text can't be read. Still
+-- logged, in case the game changes it: the first 5 lines of a recording and the first 2 of every
+-- fight after.
 -- (1.31.14) The other probe is answered and gone: groupmates' casts do reach an addon in a dungeon
 -- (UNIT_SPELLCAST_SUCCEEDED for party1-4), but only spells with a cast time, and with the spell
 -- hidden. In the 20:11 log 125 came in 23.7 minutes: a priest's heals, a hunter's Aimed Shot, a
 -- rogue's dynamite and poisons; no instant of the rogue's or the warrior's, so nothing that tells a
 -- groupmate's melee hit from yours.
+-- (1.31.58) Tried and shelved, the author's call: a line drawn for its amount. The token draws
+-- as the line's sentence, and with a font file whose only glyphs that draw are the digits it
+-- shows as the sentence's numbers alone. But a number that is only drawn can't be shortened,
+-- summed with others or styled by its size, which the addon's numbers need. Nothing reads an
+-- amount from a drawn text's width, here or later: that would be reading what the game hides.
 FFT.Probe = {}
 function FFT.Probe.Line(text)
     local probe = FFT.probe
@@ -2548,6 +2737,199 @@ function FFT.Probe.Line(text)
     end
     local drawn = pcall(probe.fs.SetText, probe.fs, text)
     Log("probe: line text is a %s, secret %s%s; SetText %s", type(text), tostring(secret), what, drawn and "took it" or "refused it")
+end
+
+-- (1.31.43) What the game says it hides, log only and in /fft status. C_Secrets answers "would
+-- this be hidden" without a read (SecretPredicateAPIDocumentation.lua: ShouldAurasBeSecret,
+-- ShouldUnitPowerBeSecret(unit, powerType), ShouldUnitThreatValuesBeSecret(unit, mobUnit) ...,
+-- and the fixed level of a power type or spell: GetPowerTypeSecrecy, GetSpellCastSecrecy,
+-- GetSpellCooldownSecrecy, GetSpellAuraSecrecy -> Enum.SecrecyLevel, SecretWrapperConstants-
+-- Documentation.lua: NeverSecret 0, AlwaysSecret 1, ContextuallySecret 2). Until now each such
+-- fact came from a read that failed in one of the author's logs, in the place that log was made;
+-- these lines put the game's own answer into every recording. No rule uses them.
+-- Every call is guarded: a function this client lacks, an error or a hidden answer is "not
+-- answered", never an error and never taken for a no.
+function FFT.Probe.Ask(name, ...)
+    local fn = C_Secrets and C_Secrets[name]
+    if type(fn) ~= "function" then return nil end
+    local ok, v = pcall(fn, ...)
+    if not ok then return nil end
+    return Plain(v)
+end
+
+FFT.Probe.LEVELS = {[0] = "never", [1] = "always", [2] = "by context"}
+function FFT.Probe.Level(name, id)
+    local v = FFT.Probe.Ask(name, id)
+    return FFT.Probe.LEVELS[v] or "?"
+end
+
+-- An enum's names in the order of their values ({Mana = 0, Rage = 1} -> {"Mana", "Rage"})
+function FFT.Probe.Names(enum)
+    local list = {}
+    if type(enum) ~= "table" then return list end
+    for name, value in pairs(enum) do
+        if type(name) == "string" and type(value) == "number" then list[#list + 1] = name end
+    end
+    table.sort(list, function(a, b) if enum[a] ~= enum[b] then return enum[a] < enum[b] end return a < b end)
+    return list
+end
+
+function FFT.Probe.Exists(unit)
+    local ok, there = pcall(UnitExists, unit)
+    return ok and Plain(there) == true
+end
+
+-- The addon restrictions in effect, with their state (RestrictedActionsDocumentation.lua:
+-- GetAddOnRestrictionState; at PLAYER_REGEN_DISABLED the Combat one reads "activating")
+function FFT.Probe.Restrictions()
+    local types = Enum and Enum.AddOnRestrictionType
+    if not (C_RestrictedActions and types) then return "not answered" end
+    local states = {}
+    for name, value in pairs(Enum.AddOnRestrictionState or {}) do states[value] = name:lower() end
+    local on = {}
+    for _, name in ipairs(FFT.Probe.Names(types)) do
+        local state
+        if C_RestrictedActions.GetAddOnRestrictionState then
+            local ok, v = pcall(C_RestrictedActions.GetAddOnRestrictionState, types[name])
+            v = ok and Plain(v) or nil
+            if v ~= nil and v ~= 0 then state = states[v] or tostring(v) end
+        elseif C_RestrictedActions.IsAddOnRestrictionActive then
+            local ok, v = pcall(C_RestrictedActions.IsAddOnRestrictionActive, types[name])
+            if ok and Plain(v) then state = "active" end
+        end
+        if state then on[#on + 1] = name .. " " .. state end
+    end
+    return #on > 0 and table.concat(on, ", ") or "none"
+end
+
+-- What would be hidden right now: your own values, your target's, a mob's with a nameplate, a
+-- groupmate's, your pet's and the totem slots. One text: "hidden: ...; readable: ...".
+function FFT.Probe.Hidden()
+    local P = FFT.Probe
+    if not C_Secrets then return "not answered (the game has no C_Secrets)" end
+    local hidden, readable, unknown = {}, {}, {}
+    local function Put(label, v)
+        local list = v == nil and unknown or v and hidden or readable
+        list[#list + 1] = label
+    end
+    Put("auras", P.Ask("ShouldAurasBeSecret"))
+    Put("cooldowns", P.Ask("ShouldCooldownsBeSecret"))
+    Put("stats", P.Ask("ShouldUnitStatsBeSecret"))
+    Put("your power", P.Ask("ShouldUnitPowerBeSecret", "player"))
+    Put("your power max", P.Ask("ShouldUnitPowerMaxBeSecret", "player"))
+    Put("your health max", P.Ask("ShouldUnitHealthMaxBeSecret", "player"))
+    Put("your casts", P.Ask("ShouldUnitSpellCastingBeSecret", "player"))
+    -- a mob's nameplate: the one with the lowest number, so that two looks ask the same one
+    local plateUnit
+    for _, p in pairs(plates) do
+        if type(p.unit) == "string" and (not plateUnit or p.unit < plateUnit) and P.Exists(p.unit) then
+            plateUnit = p.unit
+        end
+    end
+    for _, unit in ipairs({"target", plateUnit or false, "party1", "pet"}) do
+        if unit and P.Exists(unit) then
+            Put(unit .. " name", P.Ask("ShouldUnitIdentityBeSecret", unit))
+            Put(unit .. " health max", P.Ask("ShouldUnitHealthMaxBeSecret", unit))
+            Put(unit .. " casts", P.Ask("ShouldUnitSpellCastingBeSecret", unit))
+            if unit == "target" or unit == plateUnit then
+                Put("your threat on " .. unit, P.Ask("ShouldUnitThreatValuesBeSecret", "player", unit))
+                Put("your threat state on " .. unit, P.Ask("ShouldUnitThreatStateBeSecret", "player", unit))
+            end
+        end
+    end
+    if plateUnit and P.Exists("target") then
+        Put("is target " .. plateUnit, P.Ask("ShouldUnitComparisonBeSecret", "target", plateUnit))
+        local can = P.Ask("CanCompareUnitTokens", "target", plateUnit)
+        if can == false then unknown[#unknown + 1] = "target and " .. plateUnit .. " can't be compared" end
+    end
+    local slots, same = {}, true
+    for slot = 1, 4 do
+        slots[slot] = P.Ask("ShouldTotemSlotBeSecret", slot)
+        if slots[slot] ~= slots[1] then same = false end
+    end
+    if same then
+        Put("totem slots", slots[1])
+    else
+        for slot = 1, 4 do Put("totem slot " .. slot, slots[slot]) end
+    end
+    local text = ("hidden: %s; readable: %s"):format(#hidden > 0 and table.concat(hidden, ", ") or "nothing",
+        #readable > 0 and table.concat(readable, ", ") or "nothing")
+    if #unknown > 0 then text = text .. "; not answered: " .. table.concat(unknown, ", ") end
+    return text
+end
+
+-- The power types by their fixed level: UnitPower is hidden "for power types not explicitly
+-- flagged as being never secret" (SecretPredicatesDocumentation.lua, SecretWhenUnitPowerRestricted).
+-- A type's level is its own, whoever asks: a shaman's log answers for rage and combo points too.
+function FFT.Probe.PowerTypes()
+    if not (C_Secrets and C_Secrets.GetPowerTypeSecrecy and Enum and Enum.PowerType) then return "not answered" end
+    local by = {}
+    for _, name in ipairs(FFT.Probe.Names(Enum.PowerType)) do
+        local level = FFT.Probe.Level("GetPowerTypeSecrecy", Enum.PowerType[name])
+        by[level] = by[level] or {}
+        table.insert(by[level], name)
+    end
+    local parts = {}
+    for _, level in ipairs({"never", "by context", "always", "?"}) do
+        if by[level] then
+            parts[#parts + 1] = (level == "?" and "not answered" or level) .. ": " .. table.concat(by[level], ", ")
+        end
+    end
+    return #parts > 0 and table.concat(parts, "; ") or "not answered"
+end
+
+-- A spell's name for a log line: "?" when the game gives none
+function FFT.Probe.SpellName(id)
+    local ok, name = pcall(C_Spell.GetSpellName, id)
+    if not ok or name == nil then return "?" end
+    return S(name)
+end
+
+-- A spell's fixed levels, as a cast, a cooldown and an aura
+function FFT.Probe.SpellLevels(id)
+    local P = FFT.Probe
+    return ("as a cast %s, as a cooldown %s, as an aura %s"):format(P.Level("GetSpellCastSecrecy", id),
+        P.Level("GetSpellCooldownSecrecy", id), P.Level("GetSpellAuraSecrecy", id))
+end
+
+-- Once per recording: what never changes. The buffs are the ones the procs are told by (Procs.lua).
+FFT.Probe.BUFFS = {408505, 408501, 16246} -- Maelstrom Weapon, Maelstrom Ready!, Clearcasting
+function FFT.Probe.Fixed()
+    if not logging then return end
+    local P = FFT.Probe
+    local has = P.Ask("HasSecretRestrictions")
+    Log("probe: the game hides values in this client: %s; power types hidden: %s",
+        has == nil and "not answered" or tostring(has), P.PowerTypes())
+    if not C_Secrets then return end
+    for _, id in ipairs(P.BUFFS) do
+        Log("probe: %s (%d) hidden %s", P.SpellName(id), id, P.SpellLevels(id))
+    end
+end
+
+-- At a fight's start, and a second into it when the answer has changed by then (the Combat
+-- restriction is only "activating" at PLAYER_REGEN_DISABLED, and a target or a nameplate may come)
+function FFT.Probe.Fight()
+    if not logging then return end
+    local P = FFT.Probe
+    local first = P.Hidden() .. "; restrictions: " .. P.Restrictions()
+    Log("probe: the game says %s", first)
+    C_Timer.After(1, function()
+        if not logging then return end
+        local again = P.Hidden() .. "; restrictions: " .. P.Restrictions()
+        if again ~= first then Log("probe: a second into the fight the game says %s", again) end
+    end)
+end
+
+-- Each spell of yours at its first cast in a recording: its fixed levels
+function FFT.Probe.Spell(id)
+    if not logging then return end
+    id = Plain(id)
+    if type(id) ~= "number" or not C_Secrets then return end
+    local seen = FFT.probe.spells
+    if not seen then seen = {}; FFT.probe.spells = seen end
+    if seen[id] then return end
+    seen[id] = true
+    Log("probe: %s (%d) hidden %s", FFT.Probe.SpellName(id), id, FFT.Probe.SpellLevels(id))
 end
 
 function FFT:OnClogMessage(r, g, b, order)
@@ -4129,6 +4511,7 @@ function FFT:OnUnitCombat(unit, action, flag, amount, school)
     -- A miss raises no threat: it's yours if it was your swing or your spell
     if hit.miss then return CheckOwnActions(plate, hit, now, isTarget) end
 
+    if FFT.threatStale then FFT.FreshThreat() end
     local st = PlateState(plate, unit)
     if MatchByThreat(plate, st, hit, now, isTarget) then return end
 
@@ -4137,6 +4520,13 @@ function FFT:OnUnitCombat(unit, action, flag, amount, school)
 end
 
 function FFT:OnThreatUpdate(unit)
+    if FFT.threatStale then FFT.FreshThreat() end
+    -- (1.31.49) Your threat read through "target" is a plain number where the nameplate's is hidden
+    -- (a log-only probe in 1.31.45-1.31.48; the author's 2026-12-06 logs, the game's combat log file
+    -- beside them): 0.70 x your damage on your target, Earth Shock twice, updated about every 1.2 s,
+    -- so up to that long after a hit's number, and not at all after a kill. No rule reads it: too
+    -- late to decide a number, and in a tick with a swing or cast of yours it rises whoever else
+    -- hit (it would have caught none of a battleground's 17 wrongly shown numbers).
     if IsSecret(unit) or not unit:find("^nameplate") then return end
     local plate = PlateOf(unit)
     local st = plate and plates[plate]
@@ -4264,6 +4654,10 @@ function FFT:Status()
         end
         Print("addon restrictions active: " .. (#on > 0 and table.concat(on, ", ") or "none"))
     end
+    -- (1.31.43) what the game says it hides right now, and which power types it never hides
+    Print("fonts for other alphabets: " .. FFT.FontsStatus()) -- (1.31.46)
+    Print("the game says " .. FFT.Probe.Hidden())
+    Print("power types hidden: " .. FFT.Probe.PowerTypes())
     if db.showPower then
         Print("resource gains: " .. (FFT.PowerFeedText and FFT:PowerFeedText() or "?"))
     end
@@ -4275,6 +4669,7 @@ function FFT:ToggleDebug()
     if logging then
         wipe(log)
         StartSavedLog("recording started")
+        FFT.Probe.Fixed() -- (1.31.43)
         Log("combat text: %s", self:CombatTextState())
         self:LogCombatTextCVars()
         Print("recording. Fight a bit, then /fft copy, or /reload to save it to the SavedVariables file.")
@@ -4282,6 +4677,7 @@ function FFT:ToggleDebug()
         if ForeverFloatingTextLog then ForeverFloatingTextLog.recording = false end
         Print("recording stopped. /reload saves it to the SavedVariables file; /fft clearlog empties it.")
     end
+    self:Listen() -- (1.31.44) the log-only listeners, only while recording
 end
 
 function FFT:ClearLog()
@@ -4294,6 +4690,7 @@ function FFT:ResumeLog()
     if ForeverFloatingTextLog and ForeverFloatingTextLog.recording then
         logging = true
         StartSavedLog("recording resumed after reload")
+        FFT.Probe.Fixed() -- (1.31.43)
         Print("still recording (/fft debug stops it).")
     end
 end
@@ -4347,6 +4744,41 @@ function FFT:ClogEnable()
 end
 
 ------------------------------------------------------------------------
+-- Listeners only while wanted (1.31.44)
+------------------------------------------------------------------------
+-- A frame hears these events only while what they're for is on. Before, every listener stayed
+-- registered all session and its handler returned at its first line: a call per loot, chat and
+-- crowd control message, and per change of your buffs for the log-only probe. Each entry of
+-- `events` is an event's name, or {name, unit} for one unit's. wanted(db) is asked again by
+-- FFT:Listen() at load and whenever a setting or the recording changes (the options' checkboxes,
+-- /fft on, /fft off, /fft debug). They are registered here at once, as the frames did when their
+-- files loaded, so the order frames hear a shared event in is as before until something is
+-- turned on again.
+FFT.listeners = {}
+function FFT.ListenWhile(frame, events, wanted)
+    local l = {frame = frame, events = events, wanted = wanted}
+    FFT.listeners[#FFT.listeners + 1] = l
+    FFT.ListenTo(l, true)
+end
+function FFT.ListenTo(l, on)
+    l.on = on
+    for _, e in ipairs(l.events) do
+        local name, unit = e, nil
+        if type(e) == "table" then name, unit = e[1], e[2] end
+        if not on then l.frame:UnregisterEvent(name)
+        elseif unit then l.frame:RegisterUnitEvent(name, unit)
+        else l.frame:RegisterEvent(name) end
+    end
+end
+function FFT:Listen()
+    if not db then return end
+    for _, l in ipairs(self.listeners) do
+        local on = l.wanted(db) and true or false
+        if on ~= l.on then FFT.ListenTo(l, on) end
+    end
+end
+
+------------------------------------------------------------------------
 -- Events
 ------------------------------------------------------------------------
 local events = CreateFrame("Frame")
@@ -4381,7 +4813,8 @@ events:SetScript("OnEvent", function(_, event, ...)
     elseif event == "COMBAT_TEXT_UPDATE" then
         if db and db.enabled and FFT.OnCombatText then FFT:OnCombatText(...) end
     elseif event == "UNIT_THREAT_LIST_UPDATE" then
-        if db then FFT:OnThreatUpdate(...) end
+        -- (1.31.44) not read while "Enable" is off; the readings kept are old then (FFT.FreshThreat)
+        if db and db.enabled then FFT:OnThreatUpdate(...) elseif db then FFT.threatStale = true end
     elseif event == "NAME_PLATE_UNIT_ADDED" then
         local unit = ...
         if db and not IsSecret(unit) then
@@ -4463,6 +4896,7 @@ events:SetScript("OnEvent", function(_, event, ...)
             FFT.db = db
             if ns.CreateOptions then ns.CreateOptions(FFT) end
             FFT:ResumeLog()
+            FFT:Listen() -- (1.31.44) only what the settings and the recording want is heard
         elseif ... == "Blizzard_CombatText" and db then
             -- (1.24.0) it loads when SELF_CVAR goes on; hide its text as the settings say
             FFT:ApplyBlizzardCombatTextFrame()
@@ -4481,24 +4915,28 @@ events:SetScript("OnEvent", function(_, event, ...)
         FFT:SavedLogReminder()
         FFT:SetupReminder()
         -- Blizzard_CombatLog (and its saved filters) may load a little after login
+        FFT:ClogHook()
         FFT:ClogStart()
         C_Timer.After(5, function() FFT:ClogStart() end)
-        C_Timer.NewTicker(2, function() FFT:ClogKeepOn() end)
+        if InCombatLockdown and InCombatLockdown() then FFT:ClogFight(true) end -- a /reload in a fight
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-        lastCast = GetTime()
-        FFT:NoteCastFinished()
-        if db then
+        -- (1.31.44) with "Enable" off your casts, swings and the mobs' threat are no longer
+        -- followed: before, all their work was done and only the number at its end not shown
+        if db and db.enabled then
+            lastCast = GetTime()
+            FFT:NoteCastFinished()
             local _, castGUID, spellID = ...
+            FFT.Probe.Spell(spellID) -- (1.31.43) log only
             FFT:OnOwnCast(spellID, castGUID)
             FFT:OnPlayerCast(castGUID, spellID)
         end
     elseif event == "PLAYER_SWING" then
-        if db then
+        if db and db.enabled then
             local swingDuration, swingType = ...
             FFT:OnSwing(swingType, swingDuration)
         end
     elseif event == "UNIT_SPELLCAST_SENT" then
-        if db then
+        if db and db.enabled then
             local _, target, castGUID = ...
             FFT:NoteCastSent(castGUID)
             FFT:OnCastSent(target, castGUID)
@@ -4507,6 +4945,7 @@ events:SetScript("OnEvent", function(_, event, ...)
         if db then FFT:OnInterrupted(...) end
     elseif event == "PLAYER_REGEN_ENABLED" then
         if FFT.blizzardPending then FFT:ApplyBlizzardText() end
+        FFT:ClogFight(false)
         if db and FFT.OnCombatState then FFT:OnCombatState(false) end
     elseif event == "PLAYER_TARGET_CHANGED" then
         -- (1.31.18) what was cast at the last target under its key goes with it: it stayed for good,
@@ -4518,13 +4957,15 @@ events:SetScript("OnEvent", function(_, event, ...)
         if db and FFT.OnCombatState then FFT:OnCombatState(true) end
         if db and db.enabled then FFT.EnemyPlatesNotice() end
         -- a fight starts: make sure the Combat Log's messages are on (hiding its window turns them off)
-        if db then
+        if db and db.enabled then
             FFT:ClogStart()
+            FFT:ClogFight(true)
             -- why not, when not (the 20:05 log only said "not in use", with no line of yours at all)
             Log("fight starts; Combat Log: %s%s", FFT:ClogStatus(),
                 FFT:ClogActive() and "" or ("; " .. FFT:ClogStateText()))
             -- (1.31.16) what the game gives for the main-hand weapon in a fight (SWING_QUICK.Weapon)
             if logging then Log("main-hand item: %s", tostring(SWING_QUICK.MainHand())) end
+            FFT.Probe.Fight() -- (1.31.43) what the game says it hides here
             FFT.probe.lines = math.min(FFT.probe.lines, 3) -- (1.31.14) two more lines' text, each fight
         end
     elseif event == "COMBAT_LOG_MESSAGE" then
@@ -4574,12 +5015,15 @@ SlashCmdList.FOREVERFLOATINGTEXT = function(msg)
         FFT:CopyLog()
     elseif msg == "clog" then
         FFT:ClogEnable()
+    elseif msg == "names" then -- (1.31.46)
+        FFT:TestNames()
     elseif msg == "on" or msg == "off" then
         db.enabled = (msg == "on")
         FFT:ApplyBlizzardText()
+        FFT:Listen()
         Print(db.enabled and "on" or "off")
     elseif msg == "help" then
-        Print("/fft (options), /fft test, /fft status, /fft clog, /fft debug, /fft copy, /fft cvars, /fft reset, /fft heals, /fft forget, /fft move, /fft lock, /fft hide <buff>, /fft unhide <buff>, /fft clearlog, /fft on, /fft off")
+        Print("/fft (options), /fft test, /fft status, /fft clog, /fft debug, /fft copy, /fft cvars, /fft reset, /fft heals, /fft forget, /fft names, /fft move, /fft lock, /fft hide <buff>, /fft unhide <buff>, /fft clearlog, /fft on, /fft off")
     elseif ns.OpenOptions then
         ns.OpenOptions()
     end

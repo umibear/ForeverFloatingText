@@ -373,7 +373,18 @@ local auraProbe = CreateFrame("Frame")
 auraProbe:RegisterUnitEvent("UNIT_AURA", "player")
 auraProbe:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 auraProbe:RegisterEvent("PLAYER_ENTERING_WORLD")
-auraProbe:RegisterEvent("PLAYER_REGEN_ENABLED")
+-- (1.31.44) Your buffs are read again when the game says a restriction is over, a frame later, not
+-- half a second after combat (1.28.3 - 1.31.43). ADDON_RESTRICTION_STATE_CHANGED(type, state),
+-- "fired before a restriction becomes active, or after it is deactivated"
+-- (RestrictedActionsDocumentation.lua). The author's two dungeon logs of 2026-11-23: the Combat
+-- restriction's end came in PLAYER_REGEN_ENABLED's moment at all 96 fight ends, and buffs were
+-- readable a frame after the last restriction ended; with a boss fight's restriction still on
+-- after combat they were still hidden at the old read, and nothing read them later. A game
+-- without the event keeps the old read.
+local relearn = {}
+if not pcall(auraProbe.RegisterEvent, auraProbe, "ADDON_RESTRICTION_STATE_CHANGED") then
+    auraProbe:RegisterEvent("PLAYER_REGEN_ENABLED")
+end
 auraProbe:SetScript("OnEvent", function(_, event, _, info, spellID)
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
         local t, id = GetTime(), Plain(spellID)
@@ -385,6 +396,13 @@ auraProbe:SetScript("OnEvent", function(_, event, _, info, spellID)
     end
     if event == "PLAYER_ENTERING_WORLD" then LearnAuras("at load") return end
     if event == "PLAYER_REGEN_ENABLED" then C_Timer.After(0.5, function() LearnAuras("after combat") end) return end
+    if event == "ADDON_RESTRICTION_STATE_CHANGED" then -- (type, state): `info` is the state here
+        local inactive = Enum and Enum.AddOnRestrictionState and Enum.AddOnRestrictionState.Inactive or 0
+        if Plain(info) ~= inactive or relearn.pending then return end
+        relearn.pending = true -- two ending in one frame: one read
+        C_Timer.After(0, function() relearn.pending = false; LearnAuras("a restriction over") end)
+        return
+    end
     local db = FFT.db
     if not (db and db.enabled and db.showAuras) then aurasStale = true return end
     if ns.IsSecret(info) or type(info) ~= "table" then return end
@@ -421,7 +439,8 @@ end)
 
 -- (1.28.3, probe, log only) what UNIT_AURA "player" brings, and what is readable, in and out of combat
 local auraLog = CreateFrame("Frame")
-auraLog:RegisterUnitEvent("UNIT_AURA", "player")
+-- (1.31.44) heard only while recording (FFT.ListenWhile, Core.lua)
+FFT.ListenWhile(auraLog, {{"UNIT_AURA", "player"}}, function() return ns.IsLogging() end)
 auraLog:SetScript("OnEvent", function(_, _, _, info)
     if not (ns.IsLogging and ns.IsLogging()) then return end
     local ok, err = pcall(function()

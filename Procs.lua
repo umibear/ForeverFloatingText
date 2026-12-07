@@ -232,7 +232,10 @@ function FFT:ProcShow(key, color, text, fmt, args, seconds)
     table.insert(rows, 1, r)
     local t = r.text
     local font, size = db.procFont or FFT.DEFAULTS.procFont, db.procSize or FFT.DEFAULTS.procSize
-    if not t:SetFont(font, size, db.procOutline or "") then t:SetFont(STANDARD_TEXT_FONT, size, db.procOutline or "") end
+    -- (1.31.46) by the text's letters when they're another alphabet's (FFT.SetFont, Core.lua)
+    local sample = text
+    if fmt then sample = args end
+    FFT.SetFont(t, font, size, db.procOutline or "", sample)
     t:SetTextColor(color[1], color[2], color[3])
     if fmt then t:SetFormattedText(fmt, unpack(args)) else t:SetText(text) end
     t:SetAlpha(1)
@@ -867,18 +870,31 @@ end
 local clearWatch = CreateFrame("Frame")
 clearWatch:RegisterUnitEvent("UNIT_AURA", "player")
 clearWatch:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
-clearWatch:RegisterEvent("PLAYER_REGEN_ENABLED")
-clearWatch:SetScript("OnEvent", function(_, event, _, _, a3)
+-- (1.31.44) your buffs are readable again a frame after the game says a restriction is over (as
+-- Alerts.lua reads them, and GameGone above): looked at then, not half a second after combat. A
+-- game without the event keeps the old look.
+if not pcall(clearWatch.RegisterEvent, clearWatch, "ADDON_RESTRICTION_STATE_CHANGED") then
+    clearWatch:RegisterEvent("PLAYER_REGEN_ENABLED")
+end
+clearWatch:SetScript("OnEvent", function(_, event, _, a2, a3)
     local id = ClearSpell()
     if id == false then -- a class without it: nothing to listen for
         clearWatch:UnregisterEvent("UNIT_AURA")
         clearWatch:UnregisterEvent("UNIT_SPELLCAST_SUCCEEDED")
         clearWatch:UnregisterEvent("PLAYER_REGEN_ENABLED")
+        pcall(clearWatch.UnregisterEvent, clearWatch, "ADDON_RESTRICTION_STATE_CHANGED")
         return
     end
     if not id then return end
     if event == "PLAYER_REGEN_ENABLED" then
-        C_Timer.After(0.5, ClearLook) -- your buffs are readable again (as Alerts.lua reads them)
+        C_Timer.After(0.5, ClearLook)
+        return
+    end
+    if event == "ADDON_RESTRICTION_STATE_CHANGED" then -- (type, state)
+        local inactive = Enum and Enum.AddOnRestrictionState and Enum.AddOnRestrictionState.Inactive or 0
+        if Plain(a2) ~= inactive or clear.over then return end
+        clear.over = true -- two ending in one frame: one look
+        C_Timer.After(0, function() clear.over = false; ClearLook() end)
         return
     end
     if event == "UNIT_SPELLCAST_SUCCEEDED" then

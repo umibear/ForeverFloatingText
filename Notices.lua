@@ -92,9 +92,12 @@ function FFT:OnGainMessage(event, text)
     end
 end
 
+-- (1.31.44) each heard only while its gain would be shown (FFT.ListenWhile, Core.lua)
 local gains = CreateFrame("Frame")
-for event in pairs(GAINS) do gains:RegisterEvent(event) end
 gains:SetScript("OnEvent", function(_, event, text) FFT:OnGainMessage(event, text) end)
+for event, how in pairs(GAINS) do
+    FFT.ListenWhile(gains, {event}, function(db) return db.enabled and db[how.setting] end)
+end
 
 ------------------------------------------------------------------------
 -- Crowd control on you
@@ -141,9 +144,11 @@ function FFT:OnLossOfControl(unit, index)
     end
 end
 
+-- (1.31.44) heard only while crowd control is shown; a row up when it's turned off goes by its time
 local cc = CreateFrame("Frame")
-cc:RegisterEvent("LOSS_OF_CONTROL_ADDED")
-cc:RegisterEvent("LOSS_OF_CONTROL_UPDATE")
+FFT.ListenWhile(cc, {"LOSS_OF_CONTROL_ADDED", "LOSS_OF_CONTROL_UPDATE"}, function(db)
+    return db.enabled and db.showCrowdControl
+end)
 cc:SetScript("OnEvent", function(_, event, unit, index)
     if event == "LOSS_OF_CONTROL_ADDED" then return FFT:OnLossOfControl(unit, index) end
     -- none left on you: every crowd control row goes (LossOfControlDocumentation.lua)
@@ -192,7 +197,7 @@ function FFT:OnMonsterEmote(text, source)
 end
 
 local emotes = CreateFrame("Frame")
-emotes:RegisterEvent("CHAT_MSG_MONSTER_EMOTE")
+FFT.ListenWhile(emotes, {"CHAT_MSG_MONSTER_EMOTE"}, function(db) return db.enabled and db.showEmotes end) -- (1.31.44)
 emotes:SetScript("OnEvent", function(_, _, text, source) FFT:OnMonsterEmote(text, source) end)
 
 ------------------------------------------------------------------------
@@ -299,9 +304,12 @@ if hooksecurefunc then
     end
 end
 
+-- (1.31.44) your casts: for cooldowns, and for the spell a dispel line came after (lastCast)
 local cooldowns = CreateFrame("Frame")
-cooldowns:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
-cooldowns:RegisterEvent("SPELL_UPDATE_COOLDOWN")
+FFT.ListenWhile(cooldowns, {{"UNIT_SPELLCAST_SUCCEEDED", "player"}}, function(db)
+    return db.enabled and (db.showCooldowns or db.showDispels)
+end)
+FFT.ListenWhile(cooldowns, {"SPELL_UPDATE_COOLDOWN"}, function(db) return db.enabled and db.showCooldowns end)
 cooldowns:SetScript("OnEvent", function(_, event, _, _, spellID)
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
         local id = Plain(spellID)

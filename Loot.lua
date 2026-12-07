@@ -160,7 +160,8 @@ function FFT:TestLoot()
     if self.db.showReputation then C_Timer.After(1.8, function() Show("+25 Stormwind", FFT.Color("colorReputation")) end) end
 end
 
+-- (1.31.44) heard only while they'd be shown (FFT.ListenWhile, Core.lua)
 local events = CreateFrame("Frame")
-events:RegisterEvent("CHAT_MSG_LOOT")
-events:RegisterEvent("CHAT_MSG_MONEY")
 events:SetScript("OnEvent", function(_, event, text) FFT:OnLootMessage(event, text) end)
+FFT.ListenWhile(events, {"CHAT_MSG_LOOT"}, function(db) return db.enabled and db.showLoot end)
+FFT.ListenWhile(events, {"CHAT_MSG_MONEY"}, function(db) return db.enabled and db.showLoot and db.showMoney end)

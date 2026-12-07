@@ -84,7 +84,11 @@ function ns.CreateOptions(FFT)
     end
     local function Checkbox(key, name, tooltip, onChange)
         local s = Setting(key, Settings.VarType.Boolean, name)
-        if onChange then s:SetValueChangedCallback(onChange) end
+        -- (1.31.44) every checkbox: what's turned off is no longer listened for (FFT:Listen)
+        s:SetValueChangedCallback(function(...)
+            if onChange then onChange(...) end
+            FFT:Listen()
+        end)
         Settings.CreateCheckbox(page, s, tooltip)
         return s
     end

@@ -209,7 +209,20 @@ function Methods:IsVisible() return self.__shown end
 function Methods:SetShown(v) self.__shown = v and true or false end
 function Methods:CreateFontString(name) return NewFrame("FontString", name) end
 function Methods:CreateTexture(name) return NewFrame("Texture", name) end
-function Methods:SetFont() return true end
+-- SetFont as the game's (SimpleFontStringAPIDocumentation: returns `success`): yes, and the
+-- text holds the file. A test's SIM.FontAnswer(file) may answer false (a plain no, the text
+-- keeps what it held) or a text (raised as an error).
+function Methods:SetFont(file, size, flags)
+    local answer = SIM.FontAnswer and SIM.FontAnswer(file)
+    if type(answer) == "string" then error(answer, 0) end
+    if answer == false then return false end
+    self.__font = {file, size, flags}
+    return true
+end
+function Methods:GetFont()
+    local font = self.__font
+    if font then return font[1], font[2], font[3] end
+end
 -- A font string's text, as the game keeps it (SimpleFontStringAPIDocumentation): SetText and
 -- SetFormattedText with a hidden value add the "Text" secret aspect (SecretArgumentsAddAspect), and
 -- from then GetText returns a hidden value (SecretReturnsForAspect), also after a plain SetText:
@@ -394,6 +407,12 @@ Blizzard_CombatLog_Filters = {
 
 -- A line of yours for this Combat Log event, if the selected filter lets it through
 -- (only your own events are ever sent here: the scenario knows whose each event is)
+-- A Combat Log line's text as an addon gets it: a plain string, a token the game fills in when it
+-- draws it (the author's 2026-11-14 log: `|Ky1|k`, `|Ky2|k`, ...; 2026-11-30: `|Ky1018|k`).
+function SIM.LineToken()
+    SIM.lineNo = (SIM.lineNo or 0) + 1
+    return "|Ky" .. SIM.lineNo .. "|k"
+end
 function SIM.ClogLine(event, missType)
     if not SIM.clogOn then return end
     local all = Blizzard_CombatLog_Filters
@@ -413,5 +432,5 @@ function SIM.ClogLine(event, missType)
     local c = f.colors and f.colors.eventColoring and f.colors.eventColoring[key]
     local r, g, b = 0.5, 0.5, 0.5 -- CombatLogUtil.GetColorByEventType's default
     if c then r, g, b = c.r, c.g, c.b end
-    SIM.Fire("COMBAT_LOG_MESSAGE", SIM.Secret("a line"), r, g, b, Enum.CombatLogMessageOrder.Newest)
+    SIM.Fire("COMBAT_LOG_MESSAGE", SIM.LineToken(), r, g, b, Enum.CombatLogMessageOrder.Newest)
 end

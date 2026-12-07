@@ -28,6 +28,7 @@ local function NewGame(opt)
         t[name] = function(...) local r = orig(...); fn(...); return r end
     end
     MANA, AURA_END = "Mana", "<%s> fades"
+    SIM.FontAnswer = nil -- a test sets what the game answers to a font file
     GetFramerate = nil -- a test at another frame rate sets it (and SIM.FRAME) after NewGame
     UnitClass = nil -- not in the stub: no class; a test sets it after NewGame (Shaman())
     GetInventoryItemID = nil -- not in the stub: no weapon known; a test sets it after NewGame
@@ -1125,6 +1126,7 @@ Test("crowd control on you, in the game's words; a kick's school lock; hidden: n
     NewGame()
     Eq(ForeverFloatingTextDB.showCrowdControl, false, "off by default: the game's own frame shows it")
     ForeverFloatingTextDB.showCrowdControl = true
+    G.FFT:Listen() -- as the options' checkbox does
     local data
     C_LossOfControl = {GetActiveLossOfControlDataByUnit = function(unit, i) return data end}
     C_Spell.GetSchoolString = function(s) return s == 32 and "Shadow" or nil end
@@ -3329,6 +3331,39 @@ Test("learned swing delays are the main-hand weapon's: put away with another wea
     Eq(db.swingAnimsBy, nil, "and the ones put away")
 end)
 
+-- The author's 2026-12-06 log from its reload at 12:13:42 (a party of two): a new weapon, 3.30 s,
+-- its delays learned only under a haste buff (2.87 s 0.404, 2.21 s 0.309) that was gone by then.
+-- Every Flurry swing, 2.54 s, lost its hit at +0.353-0.360, and a Parry at +0.360 (1235323.499);
+-- the 1.95 s ones theirs at +0.270-0.272.
+Test("a swing time not learned goes by the weapon's nearest slower learned one, scaled, when none was seen lately", function()
+    local function Learned() return {["2.87"] = {{d = 0.404, n = 8}}, ["2.21"] = {{d = 0.309, n = 6}}} end
+    NewGame({db = {showMisses = true, swingWeapon = 1001, swingAnims = Learned()}}) -- in a group
+    At(1, function() Swing(2.54) end)
+    At(1.358, function() Hit() end)
+    At(4, function() Swing(2.54, "PARRY") end)
+    At(4.360, function() Miss("nameplate1", "PARRY") end)
+    At(7, function() Swing(1.95) end)
+    At(7.271, function() Hit() end)
+    Run(9)
+    Eq(Count(Decisions("show"), "(your swing"), 3, "the three swings' own")
+    Eq(Count(Decisions("show"), "Parry (your swing"), 1, "the Parry among them")
+    Eq(#Decisions("drop"), 0, "none dropped")
+    -- never from a faster swing time: a slow lengthens the swing and leaves the delay (the 2026-11-30
+    -- 16:57 log, 762486.529: "weapon 3.81s", 3.70 s slowed, its hit at +0.462, a stranger's at +0.475)
+    NewGame({db = {swingWeapon = 1001, swingAnims = {["3.70"] = {{d = 0.463, n = 30}}}}})
+    At(1, function() Swing(3.81) end)
+    At(1.468, function() Hit() end)
+    At(1.485, function() Hit() end) -- someone else's, where a scaled delay would be (0.477)
+    Run(3)
+    Eq(Count(Decisions("show"), "(your swing"), 1, "the slowed swing's hit at the unslowed delay")
+    -- with no item ID the saved delays may be several weapons': only one seen lately counts, as before
+    NewGame({db = {swingAnims = Learned()}})
+    At(1, function() Swing(2.54) end)
+    At(1.358, function() Hit() end)
+    Run(3)
+    Eq(#Decisions("show"), 0, "not without the weapon's item ID")
+end)
+
 Test("a swing time not swung at for 30 days is forgotten at login", function()
     NewGame({db = {swingAnims = {["3.10"] = {{d = 0.366, n = 5}, seen = 100}, ["3.60"] = {{d = 0.464, n = 30}}}}})
     local db = ForeverFloatingTextDB
@@ -3561,8 +3596,9 @@ Test("the options window builds with no error; its About page says the version a
     local pages, current = {}, nil
     local function Page(name) current = {name = name, items = {}}; pages[#pages + 1] = current; return current end
     local function Layout(page) return {AddInitializer = function(_, item) page.items[#page.items + 1] = item end} end
+    local changed = {} -- key -> what the menu calls when the setting changes
     local function Setting(key)
-        return {key = key, SetValueChangedCallback = function() end, SetValue = function() end}
+        return {key = key, SetValueChangedCallback = function(_, fn) changed[key] = fn end, SetValue = function() end}
     end
     Settings = {
         VarType = {Boolean = "boolean", Number = "number", String = "string"},
@@ -3614,6 +3650,14 @@ Test("the options window builds with no error; its About page says the version a
             end
         end
     end
+    -- (1.31.44) a checkbox turned off in the menu: no longer listened for, at once
+    Eq(Listening("CHAT_MSG_MONSTER_EMOTE"), 1, "emotes heard")
+    ForeverFloatingTextDB.showEmotes = false
+    changed.showEmotes()
+    Eq(Listening("CHAT_MSG_MONSTER_EMOTE"), 0, "turned off in the menu: not heard")
+    ForeverFloatingTextDB.enabled = false
+    changed.enabled()
+    Eq(Listening("CHAT_MSG_LOOT"), 0, "Enable off in the menu: loot not heard")
     Settings, CreateSettingsListSectionHeaderInitializer, CreateSettingsButtonInitializer = nil, nil, nil
 end)
 
@@ -4107,6 +4151,332 @@ Test("one watched spell free and the proc's spell free by its ID: Clearcasting; 
     At(3, function() cost[8042], cost[15208] = 0, 0; HiddenAdd() end)
     Run(4)
     Eq(ClearAlerts(), 0, "nothing learned: not told")
+end)
+
+------------------------------------------------------------------------
+-- (1.31.43) What the game says it hides (FFT.Probe.Hidden and the others): log and /fft status only
+------------------------------------------------------------------------
+local function LogLines(text)
+    local list = {}
+    for _, l in ipairs(ForeverFloatingTextLog.lines) do if l:find(text, 1, true) then list[#list + 1] = l end end
+    return list
+end
+local function Holds(line, text, what) Ok(line and line:find(text, 1, true), what .. ": " .. tostring(line)) end
+
+Test("the hidden-values probe logs the game's answers at a fight's start, again a second in when they changed, and shows nothing", function()
+    NewGame()
+    -- the stub has no C_Secrets: NewGame's own fight said so
+    Eq(#LogLines("probe: the game says not answered (the game has no C_Secrets)"), 1, "no C_Secrets: said so")
+    Run(1.5) -- past that fight's second look, still with no C_Secrets: no second line
+    Eq(#LogLines("probe: a second into the fight"), 0, "the same answer a second in: not logged again")
+    local s = {combat = false}
+    C_Secrets = {
+        ShouldAurasBeSecret = function() return s.combat end,
+        ShouldCooldownsBeSecret = function() return false end,
+        ShouldUnitStatsBeSecret = function() error("not in this client") end, -- an error: not answered
+        ShouldUnitPowerBeSecret = function() return SIM.Secret(true) end,     -- a hidden answer: not answered
+        ShouldUnitIdentityBeSecret = function(unit) return unit ~= "player" end,
+        ShouldUnitThreatValuesBeSecret = function(_, mob) return mob == "nameplate1" end,
+        ShouldTotemSlotBeSecret = function(slot) return slot == 2 end,
+    }
+    C_RestrictedActions.GetAddOnRestrictionState = function(kind) return kind == 0 and 1 or kind == 4 and 2 or 0 end
+    At(2, function() SIM.Fire("PLAYER_REGEN_DISABLED") end)
+    At(2.5, function() s.combat = true end)
+    Run(4)
+    local first = LogLines("probe: the game says hidden")
+    Eq(#first, 1, "one line at the fight's start")
+    Holds(first[1], "hidden: target name, nameplate1 name, your threat on nameplate1, totem slot 2; readable: auras, "
+        .. "cooldowns, your threat on target, totem slot 1, totem slot 3, totem slot 4; not answered: stats, your power, ",
+        "what is hidden, readable and not answered")
+    Holds(first[1], "restrictions: Combat activating, Map active", "the restrictions with their state")
+    local again = LogLines("probe: a second into the fight the game says")
+    Eq(#again, 1, "once more: the auras became hidden")
+    Holds(again[1], "hidden: auras, target name", "the changed answer")
+    At(5, function() SIM.Fire("PLAYER_REGEN_DISABLED") end)
+    Run(7)
+    Eq(#LogLines("probe: the game says hidden"), 2, "the next fight's line")
+    Eq(#LogLines("probe: a second into the fight"), 1, "nothing changed in its first second: no second line")
+    for _, shown in ipairs(G.shown) do
+        Ok(not tostring(shown.text):find("the game says", 1, true), "nothing of it shown")
+    end
+    SlashCmdList.FOREVERFLOATINGTEXT("debug") -- recording off
+    local before = #ForeverFloatingTextLog.lines
+    At(8, function() SIM.Fire("PLAYER_REGEN_DISABLED") end)
+    Run(10)
+    Eq(#ForeverFloatingTextLog.lines, before, "nothing logged when not recording")
+    C_Secrets = nil
+end)
+
+Test("the hidden-values probe logs the power types' and the proc buffs' levels once a recording, each spell at its first cast", function()
+    NewGame()
+    C_Secrets = {
+        HasSecretRestrictions = function() return true end,
+        GetPowerTypeSecrecy = function(kind) return ({[0] = 2, [1] = 0, [4] = 0, [7] = 1})[kind] end,
+        GetSpellCastSecrecy = function() return 0 end,
+        GetSpellCooldownSecrecy = function(id) return id == 17364 and 2 or 0 end,
+        GetSpellAuraSecrecy = function(id) return id == 408505 and 1 or nil end,
+    }
+    Enum.PowerType = {Mana = 0, Rage = 1, Energy = 3, ComboPoints = 4, SoulShards = 7}
+    SIM.spells[408505] = {name = "Maelstrom Weapon"}
+    SlashCmdList.FOREVERFLOATINGTEXT("debug") -- off
+    SlashCmdList.FOREVERFLOATINGTEXT("debug") -- a new recording
+    local fixed = LogLines("probe: the game hides values in this client")
+    Holds(fixed[#fixed], "in this client: true; power types hidden: never: Rage, ComboPoints; by context: Mana; "
+        .. "always: SoulShards; not answered: Energy", "the power types by level, in the enum's order")
+    Eq(#LogLines("probe: Maelstrom Weapon (408505) hidden as a cast never, as a cooldown never, as an aura always"), 1,
+        "a proc buff's levels")
+    Eq(#LogLines("probe: ? (16246) hidden as a cast never, as a cooldown never, as an aura ?"), 1,
+        "a spell with no name and no answer")
+    At(1, function() Cast(17364) end)
+    At(2, function() Cast(17364); Cast(8042) end)
+    Run(3)
+    Eq(#LogLines("probe: Stormstrike (17364) hidden as a cast never, as a cooldown by context, as an aura ?"), 1,
+        "a spell's levels at its first cast only")
+    Eq(#LogLines("probe: Earth Shock (8042) hidden"), 1, "each spell")
+    SlashCmdList.FOREVERFLOATINGTEXT("debug")
+    SlashCmdList.FOREVERFLOATINGTEXT("debug") -- another recording: asked anew
+    At(4, function() Cast(17364) end)
+    Run(5)
+    Eq(#LogLines("probe: Stormstrike (17364) hidden"), 2, "once in each recording")
+    C_Secrets = nil
+end)
+
+Test("/fft status says what the game hides, and says so when the game can't be asked", function()
+    NewGame()
+    SlashCmdList.FOREVERFLOATINGTEXT("status")
+    Eq(Said("the game says not answered (the game has no C_Secrets)"), 1, "no C_Secrets: said, no error")
+    Eq(Said("power types hidden: not answered"), 1, "the power types too")
+    C_Secrets = {
+        ShouldAurasBeSecret = function() return true end,
+        GetPowerTypeSecrecy = function(kind) return kind == 0 and 2 or 0 end,
+    }
+    Enum.PowerType = {Mana = 0, Rage = 1}
+    SlashCmdList.FOREVERFLOATINGTEXT("status")
+    Eq(Said("the game says hidden: auras; readable: nothing; not answered: cooldowns"), 1, "the game's answers")
+    Eq(Said("power types hidden: never: Rage; by context: Mana"), 1, "the power types by level")
+    C_Secrets = nil
+end)
+
+-- (1.31.49) the threat probe of 1.31.45-1.31.48 is gone: a threat update reads nothing for the log
+Test("a threat update while recording logs no threat read", function()
+    NewGame()
+    local read = 0
+    UnitDetailedThreatSituation = function() read = read + 1 end
+    At(1, function() SIM.Fire("UNIT_THREAT_LIST_UPDATE", "nameplate1") end)
+    At(1.5, function() SIM.Fire("UNIT_THREAT_LIST_UPDATE", "target") end)
+    Run(2)
+    Eq(#LogLines("probe: your threat"), 0, "no probe line")
+    Ok(read <= 2, "only the addon's own two reads (yours and your pet's): " .. read)
+end)
+
+------------------------------------------------------------------------
+-- (1.31.44) No work that isn't needed: the Combat Log's switch heard instead of looked at, your
+-- buffs read when the game says they can be, and listeners only while what they're for is on
+------------------------------------------------------------------------
+Test("the Combat Log's lines come back a frame after the game turns them off; a look every 2 s only in a fight", function()
+    NewGame()
+    Eq(SIM.clogOn, true, "on from login")
+    -- the Combat Log window hides: the game's own code turns the lines off (its OnHide)
+    At(1, function() C_CombatLog.SetFilteredEventsEnabled(false) end)
+    Run(1.1)
+    Eq(SIM.clogOn, true, "on again a frame later")
+    Eq(#LogLines("had gone off (its window hid?): turned back on (ok), seen by the switch"), 1, "logged, with what saw it")
+    -- gone off with no call (not seen in game): the fight's look finds it within 2 s
+    At(3, function() SIM.clogOn = false end)
+    Run(3.9)
+    Eq(SIM.clogOn, false, "not yet")
+    Run(4.1)
+    Eq(SIM.clogOn, true, "on again at the fight's next look")
+    Eq(#LogLines("seen by the fight's check"), 1, "logged as the look's find")
+    -- out of a fight nothing looks; the next fight's start turns them on
+    At(5, function() SIM.Fire("PLAYER_REGEN_ENABLED") end)
+    At(6, function() SIM.clogOn = false end)
+    Run(12)
+    Eq(SIM.clogOn, false, "no look out of a fight")
+    At(13, function() SIM.inCombat = true; SIM.Fire("PLAYER_REGEN_DISABLED") end)
+    Run(13.1)
+    Eq(SIM.clogOn, true, "on at the next fight's start")
+    -- the addon turning them on is no reason to look, and with the addon off they stay off
+    Eq(#LogLines("had gone off"), 2, "no line for the addon's own calls")
+    At(14, function() SlashCmdList.FOREVERFLOATINGTEXT("off"); C_CombatLog.SetFilteredEventsEnabled(false) end)
+    Run(20)
+    Eq(SIM.clogOn, false, "left off while the addon is off")
+    Eq(#LogLines("had gone off"), 2, "and nothing logged")
+end)
+
+Test("your buffs are read a frame after a restriction ends, not half a second after combat", function()
+    NewGame()
+    local hidden = true
+    C_Secrets = {ShouldAurasBeSecret = function() return hidden end}
+    C_UnitAuras = {GetAuraDataByIndex = function(_, i)
+        if i == 1 then return {name = "Lightning Shield", auraInstanceID = 7, isFromPlayerOrPlayerPet = true} end
+    end}
+    Run(0.5)
+    local before = #LogLines("your buffs read")
+    -- combat ends in a boss fight: the Combat restriction is over, the encounter's still hides them
+    At(1, function() SIM.inCombat = false; SIM.Fire("PLAYER_REGEN_ENABLED") end)
+    Run(2.5)
+    Eq(#LogLines("your buffs read (a restriction over): auras are hidden now, kept as they were"), 1, "asked a frame later: still hidden")
+    Eq(#LogLines("your buffs read (after combat)"), 0, "no read half a second after combat")
+    At(3, function() hidden = false; SIM.Fire("ADDON_RESTRICTION_STATE_CHANGED", 1, 0) end)
+    Run(3)
+    Eq(#LogLines("your buffs read (a restriction over): 1 of yours"), 0, "not in the event's own frame")
+    Run(3.1)
+    Eq(#LogLines("your buffs read (a restriction over): 1 of yours"), 1, "read once the encounter's is over")
+    -- one becoming active: no read; two ending in one frame: one read
+    At(4, function() SIM.Fire("ADDON_RESTRICTION_STATE_CHANGED", 0, 1) end)
+    At(5, function()
+        SIM.Fire("ADDON_RESTRICTION_STATE_CHANGED", 0, 0)
+        SIM.Fire("ADDON_RESTRICTION_STATE_CHANGED", 1, 0)
+    end)
+    Run(6)
+    Eq(#LogLines("your buffs read") - before, 3, "three reads in all")
+    C_Secrets, C_UnitAuras = nil, nil
+end)
+
+Test("with Enable off your swings, casts and the mobs' threat aren't followed; on again, threat starts from now", function()
+    NewGame()
+    SIM.inGroup = false
+    local threat = 100
+    UnitDetailedThreatSituation = function(who) return false, 1, 0, 0, who == "player" and threat or 0 end
+    SIM.Fire("NAME_PLATE_UNIT_ADDED", "nameplate1") -- read: 100
+    Run(1)
+    SlashCmdList.FOREVERFLOATINGTEXT("off")
+    local lines, shown = #ForeverFloatingTextLog.lines, #Shown()
+    At(2, function()
+        SIM.Fire("PLAYER_SWING", 3.30, 0)
+        SIM.Fire("UNIT_SPELLCAST_SENT", "player", "Mob", "Cast-3-0-0-8042-1", 8042)
+        SIM.Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-3-0-0-8042-1", 8042)
+        threat = 500 -- a groupmate's pet taunts off, you hit on: whatever happened while off
+        SIM.Fire("UNIT_THREAT_LIST_UPDATE", "nameplate1")
+        SIM.Fire("UNIT_COMBAT", "nameplate1", "WOUND", "", SIM.Secret(100), 1)
+    end)
+    Run(3)
+    Eq(#ForeverFloatingTextLog.lines, lines, "nothing worked out, so nothing logged")
+    Eq(#Shown(), shown, "and nothing shown")
+    SlashCmdList.FOREVERFLOATINGTEXT("on")
+    At(4, function() SIM.Fire("UNIT_THREAT_LIST_UPDATE", "nameplate1") end) -- still 500: no rise since it's on
+    Run(5)
+    Eq(#LogLines("threat rose"), 0, "the reading from before it was off isn't compared with")
+    At(6, function() threat = 600; SIM.Fire("UNIT_THREAT_LIST_UPDATE", "nameplate1") end)
+    Run(7)
+    Eq(#LogLines("nameplate1 threat rose"), 1, "a rise from here on is one")
+end)
+
+Test("loot, gains, emotes and crowd control are listened for only while shown, the buff probe only while recording", function()
+    NewGame()
+    local db, FFT = ForeverFloatingTextDB, G.FFT
+    local function Set(key, value) db[key] = value; FFT:Listen() end -- as an options checkbox does
+    Eq(Listening("CHAT_MSG_LOOT"), 1, "loot: on by default")
+    Eq(Listening("CHAT_MSG_MONEY"), 1, "money too")
+    Eq(Listening("CHAT_MSG_COMBAT_XP_GAIN"), 1, "experience")
+    Eq(Listening("CHAT_MSG_MONSTER_EMOTE"), 1, "emotes")
+    Eq(Listening("LOSS_OF_CONTROL_ADDED"), 0, "crowd control: off by default, not heard")
+    Eq(Listening("LOSS_OF_CONTROL_UPDATE"), 0, "nor its end")
+    Set("showCrowdControl", true)
+    Eq(Listening("LOSS_OF_CONTROL_ADDED"), 1, "turned on: heard")
+    Set("showMoney", false)
+    Eq(Listening("CHAT_MSG_MONEY"), 0, "money off")
+    Eq(Listening("CHAT_MSG_LOOT"), 1, "loot still on")
+    Set("showMoney", true)
+    Set("showLoot", false)
+    Eq(Listening("CHAT_MSG_LOOT") + Listening("CHAT_MSG_MONEY"), 0, "loot off: neither")
+    Set("showLoot", true)
+    Set("showExperience", false)
+    Eq(Listening("CHAT_MSG_COMBAT_XP_GAIN"), 0, "experience off")
+    Eq(Listening("CHAT_MSG_COMBAT_HONOR_GAIN"), 1, "honor still on")
+    Set("showEmotes", false)
+    Eq(Listening("CHAT_MSG_MONSTER_EMOTE"), 0, "emotes off")
+    -- your casts: for cooldowns and for dispels; cooldown updates only for cooldowns
+    local casts, updates = Listening("UNIT_SPELLCAST_SUCCEEDED"), Listening("SPELL_UPDATE_COOLDOWN")
+    Set("showCooldowns", false)
+    Eq(Listening("UNIT_SPELLCAST_SUCCEEDED"), casts, "casts still heard for dispels")
+    Eq(Listening("SPELL_UPDATE_COOLDOWN"), updates - 1, "cooldown updates not")
+    Set("showDispels", false)
+    Eq(Listening("UNIT_SPELLCAST_SUCCEEDED"), casts - 1, "neither: casts not heard for them")
+    Set("showCooldowns", true); Set("showDispels", true)
+    -- the log-only buff probe: only while recording
+    local auras = Listening("UNIT_AURA")
+    SlashCmdList.FOREVERFLOATINGTEXT("debug") -- recording off
+    Eq(Listening("UNIT_AURA"), auras - 1, "not recording: the probe doesn't listen")
+    SlashCmdList.FOREVERFLOATINGTEXT("debug")
+    Eq(Listening("UNIT_AURA"), auras, "recording again: it does")
+    -- the whole addon off, and on again
+    Set("showEmotes", true); Set("showExperience", true)
+    SlashCmdList.FOREVERFLOATINGTEXT("off")
+    Eq(Listening("CHAT_MSG_LOOT") + Listening("CHAT_MSG_COMBAT_XP_GAIN") + Listening("CHAT_MSG_MONSTER_EMOTE")
+        + Listening("LOSS_OF_CONTROL_ADDED"), 0, "/fft off: none of them")
+    SlashCmdList.FOREVERFLOATINGTEXT("on")
+    Eq(Listening("CHAT_MSG_LOOT") + Listening("CHAT_MSG_COMBAT_XP_GAIN") + Listening("CHAT_MSG_MONSTER_EMOTE")
+        + Listening("LOSS_OF_CONTROL_ADDED"), 4, "/fft on: all four again")
+    -- and they still work after being turned on again
+    At(1, function() SIM.Fire("CHAT_MSG_MONSTER_EMOTE", "%s goes into a frenzy!", "Mob") end)
+    Run(2)
+    Eq(#LogLines("emote of your target: Mob goes into a frenzy!"), 1, "an emote heard after /fft on")
+end)
+
+-- (1.31.46) names in other alphabets: a readable text with such letters is set with that
+-- alphabet's stock file; every other text by the chosen file, exactly as before
+Test("a text with another alphabet's letters is set with that alphabet's file, every other text as before", function()
+    local function Text()
+        local t = {calls = 0}
+        function t:SetFont(font, size, outline)
+            self.calls = self.calls + 1
+            if font == "bad.ttf" then return false end
+            self.set = {font, size, outline}
+            return true
+        end
+        function t:SetFontObject() error("no text is set by a font object") end
+        return t
+    end
+    local FRIZ, CYR = "Fonts\\FRIZQT__.TTF", "Fonts\\FRIZQT___CYR.TTF"
+    local RU, KO, ZH = "\208\152\208\188\209\143", "\236\157\180\235\166\132", "\229\144\141\229\173\151"
+    local FILES = "korean Fonts\\2002.TTF, simplifiedchinese Fonts\\ARKai_T.ttf, traditionalchinese Fonts\\blei00d.TTF, "
+        .. "russian Fonts\\FRIZQT___CYR.TTF"
+    -- the game's font families are left alone, whatever the game offers
+    CreateFontFamily = function() error("no font family is made") end
+    NewGame()
+    local FFT = G.FFT
+    local function FileFor(font, sample)
+        local t = Text()
+        FFT.SetFont(t, font, 20, "OUTLINE", sample)
+        return t.set and t.set[1], t
+    end
+    local file, a = FileFor(FRIZ, "+500 " .. RU)
+    Eq(table.concat(a.set, " "), CYR .. " 20 OUTLINE", "Cyrillic: Friz Quadrata's Russian file, same size and outline")
+    file, a = FileFor(FRIZ, "+500 Name")
+    Eq(table.concat(a.set, " "), FRIZ .. " 20 OUTLINE", "Latin: the chosen file")
+    Eq(a.calls, 1, "set once, as before")
+    Eq(FileFor(FRIZ, {SIM.Secret(500), KO}), "Fonts\\2002.TTF", "Korean, in a formatted text's values beside a hidden amount")
+    Eq(FileFor(FRIZ, ZH), "Fonts\\ARKai_T.ttf", "Chinese")
+    Eq(FileFor("Fonts\\ARIALN.TTF", RU), "Fonts\\ARIALN.TTF", "Arial Narrow has its own Cyrillic")
+    Eq(FileFor("Fonts\\MORPHEUS.TTF", RU), "Fonts\\MORPHEUS_CYR.TTF", "Morpheus has a Russian file")
+    Eq(FileFor("Fonts\\SKURRI.TTF", RU), CYR, "Skurri has none: Friz Quadrata's")
+    Eq(FileFor(FRIZ, SIM.Secret(RU)), FRIZ, "a hidden text can't be looked at: the chosen file")
+    Eq(FileFor(FRIZ, {SIM.Secret(500), SIM.Secret(RU)}), FRIZ, "nor hidden values")
+    Eq(FileFor(FRIZ, "caf\195\169 \226\128\166"), FRIZ, "accented Latin and punctuation: the chosen file")
+    Eq(FileFor(FRIZ, nil), FRIZ, "no sample given: the chosen file")
+    Eq(FileFor("bad.ttf", "+500 Name"), STANDARD_TEXT_FONT, "a file that can't be used: the game's standard font, as before")
+    -- /fft status and /fft names say the files; /fft names shows a sample per alphabet
+    SlashCmdList.FOREVERFLOATINGTEXT("status")
+    Eq(Said("fonts for other alphabets: " .. FILES), 1, "status says the files")
+    local shown = #Shown()
+    SlashCmdList.FOREVERFLOATINGTEXT("names")
+    Run(SIM.now + 3)
+    local texts = {}
+    for i = shown + 1, #Shown() do texts[#texts + 1] = Shown()[i].text end
+    Eq(table.concat(texts, " | "), ("+500 %s | +500 %s | +500 %s"):format(RU, KO, ZH), "the samples")
+    Eq(Said("fonts for other alphabets: " .. FILES), 2, "and the files again")
+    Eq(#LogLines("fonts for other alphabets, with " .. FRIZ .. ": " .. FILES), 1, "logged once")
+    -- a file the game can't use is left out: its letters keep the chosen font
+    FFT.fonts.ok, FFT.fonts.files = {}, {} -- asked anew
+    SIM.FontAnswer = function(name) if name == "Fonts\\2002.TTF" then return false end end
+    local files = FFT.AlphabetFiles("Fonts\\ARIALN.TTF")
+    Eq(files.korean, nil, "the Korean file can't be used: left out")
+    Eq(files.russian, "Fonts\\ARIALN.TTF", "the others stay")
+    Eq(FileFor("Fonts\\ARIALN.TTF", KO), "Fonts\\ARIALN.TTF", "a Korean name: the chosen file, as before")
+    Eq(#LogLines("korean Fonts\\2002.TTF (the game can't use it)"), 1, "logged")
+    CreateFontFamily = nil
 end)
 
 ------------------------------------------------------------------------

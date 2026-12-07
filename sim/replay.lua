@@ -179,7 +179,7 @@ for i = first + 1, last do
         local r, g, b = rest:match("^your Combat Log line: %S+ %(([%d.]+) ([%d.]+) ([%d.]+), order")
         if r then
             At(function()
-                SIM.Fire("COMBAT_LOG_MESSAGE", SIM.Secret("a line"), tonumber(r), tonumber(g), tonumber(b),
+                SIM.Fire("COMBAT_LOG_MESSAGE", SIM.LineToken(), tonumber(r), tonumber(g), tonumber(b),
                     Enum.CombatLogMessageOrder.Newest)
             end)
         end
