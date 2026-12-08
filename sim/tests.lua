@@ -3181,6 +3181,39 @@ Test("no school is learned from a moment that can be something else's", function
     Eq(ForeverFloatingTextDB.spellSchools, nil, "nothing learned")
 end)
 
+-- (1.31.61) a hunter's 2026-12-08 log with the game's file: Explosive Trap's blast 1.1-1.6 s after
+-- its cast on each mob in it, a line each, then a tick every 2 s; all dropped once event colors
+-- were on, its school never learned (the cast is neither harmful nor helpful)
+Test("three traps teach their fire; from then on a trap's blast and ticks are yours", function()
+    NewGame()
+    SIM.spells[14317] = {name = "Explosive Trap"}
+    local function Trap(t)
+        At(t, function() Cast(14317) end)
+        At(t + 1.2, function() Line("SPELL_DAMAGE"); Hit("nameplate1", 4); Line("SPELL_DAMAGE"); Hit("nameplate2", 4) end)
+        At(t + 3.2, function() Hit("nameplate1", 4); Line("SPELL_PERIODIC_DAMAGE") end)
+    end
+    Trap(1); Trap(6)
+    Run(10)
+    Eq(#Decisions("show"), 0, "unlearned: dropped")
+    Trap(11)
+    Run(15)
+    Eq(ForeverFloatingTextDB.placedSchools["Explosive Trap"], 4, "learned from three")
+    local before = #Decisions("show")
+    Trap(16)
+    Run(20)
+    Eq(#Decisions("show") - before, 3, "the blast on both and its tick")
+end)
+
+Test("a trap's vote waits for a hit no cast of yours explains, and stops after the trap's time", function()
+    NewGame()
+    SIM.spells[14317] = {name = "Explosive Trap"}
+    At(1, function() Cast(14317) end)
+    At(2, function() Cast(8042); Line("SPELL_DAMAGE"); Hit("nameplate1", 4) end) -- your Earth Shock's moment
+    At(90, function() Line("SPELL_DAMAGE"); Hit("nameplate1", 4) end) -- the trap is long gone
+    Run(92)
+    Eq(Count(ForeverFloatingTextLog.lines, "Explosive Trap, placed"), 0, "no vote for the trap")
+end)
+
 -- Lightning Bolt's line came before its hit 34 times of 39 (the author's 2026-11-13 20:11 log,
 -- 0.007-0.118 s): with the school unlearned such a hit found nothing "on its way".
 Test("a flying spell with no school learned: its hit after its line is yours outside a group, and teaches the school", function()
@@ -3255,6 +3288,23 @@ Test("your pet's attack in its own frame doesn't land a spell of yours that is o
     Eq(Count(Decisions("show"), "(your Combat Log line, +0.000s)"), 1, "the pet's Claw, by its line")
     Eq(Count(Decisions("show"), "while your Summon Hawk was on its way)"), 1, "and the hawk's hit after it")
     UnitClass = nil
+end)
+
+-- a hunter's 2026-12-08 logs, the game's file beside them: the hit after the pet's swing line was
+-- the pet's 144 times of 147 in a party of two, 58 of 173 in a battleground
+Test("your pet's swing takes its line in a party, not in a raid or battleground", function()
+    for _, raid in ipairs({false, true}) do
+        NewGame()
+        Hunter()
+        SIM.inGroup, SIM.inRaid = true, raid
+        SIM.AddUnit("pet", {guid = "Pet-0-1-1-1-1-pet", name = "Pet", enemy = false, owned = true})
+        At(1, function() Line("SWING_DAMAGE") end)
+        At(1.55, function() Hit() end)
+        Run(3)
+        Eq(Count(Decisions("show"), "your pet's swing"), raid and 0 or 1, raid and "in a raid: dropped" or "in a party: shown")
+        UnitClass = nil
+    end
+    SIM.inRaid = nil
 end)
 
 -- 17837.825 there: an Auto Shot's line 0.35 s after the shot, its hit 0.066 s after the line

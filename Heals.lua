@@ -520,6 +520,9 @@ function FFT:HealStatus()
             Print(("%s (damage): tick every %.2fs, up to %d ticks, school %d"):format(name, info.period, info.ticks, info.school))
         end
     end
+    for name, school in pairs(db().placedSchools or {}) do
+        Print(("%s (placed, like a trap): hits as school %d"):format(name, school))
+    end
     local minionList = db().minionSchools
     if minionList and next(minionList) then
         for id, school in pairs(minionList) do
@@ -535,6 +538,7 @@ function FFT:ForgetHots()
     db().dotPeriods = nil
     db().spellSchools = nil
     db().minionSchools = nil
+    db().placedSchools = nil -- (1.31.61) traps (Core.lua FFT.PlacedVote)
     db().procSpell = nil -- (1.31.33) the spell the game's proc frees (Procs.lua)
     wipe(periodic)
     wipe(observing)

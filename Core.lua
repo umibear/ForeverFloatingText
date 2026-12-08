@@ -1421,6 +1421,11 @@ function FFT:OnOwnCast(spellID, castGUID)
         if not Plain(C_Spell.IsSpellHelpful(spellID)) then
             Log("your cast %s (id %s, not harmful or helpful: not matched)",
                 S(C_Spell.GetSpellName(spellID)), tostring(spellID))
+            -- (1.31.61) a trap is such a cast: its damage comes when a mob walks in (FFT.PlacedVote)
+            if type(castName) == "string" and sent ~= false then
+                FFT.placed[#FFT.placed + 1] = {t = t, name = castName}
+                while FFT.placed[1] and t - FFT.placed[1].t > FFT.PLACED_WINDOW do table.remove(FFT.placed, 1) end
+            end
         end
         return
     end
@@ -1593,8 +1598,7 @@ function FFT:CleanLearned()
             Print("1.15.0: forgot the damage-over-time rhythms learned so far (some were other players' ticks).")
         end
         db.learnVersion = 2
-    end
-    SWING_QUICK.Forget(time and time() or 0) -- (1.31.16) swing delays of swing times long unused
+    end    SWING_QUICK.Forget(time and time() or 0) -- (1.31.16) swing delays of swing times long unused
     -- 1.14.0 kept minion schools by spell name ("Attack"); from 1.14.1 they're by spell ID
     if db.minionSchools then
         for key in pairs(db.minionSchools) do
@@ -3111,6 +3115,10 @@ local function OrphanSwingLine(plate, unit, hit, now)
     if not (hit.miss or hit.school == 1) then return nil end
     local pet = PetOn(plate, unit)
     if not pet and plate ~= FFT.TargetPlate() then return nil end
+    -- (1.31.61) in a raid or battleground others hit the pet's mob too, and the hit after its line
+    -- was mostly theirs (a hunter's 2026-12-08 logs, the game's file beside them: the pet's 144 times
+    -- of 147 in a party of two, 58 of 173 in a battleground)
+    if pet and IsInRaid() then return nil end
     local late = pet and PET_LATE or ORPHAN_LATE
     local want = hit.miss and "swingMiss" or "swing"
     for _, m in ipairs(clogMsgs) do
@@ -3392,6 +3400,9 @@ function FFT.SchoolPossible(p, school, m)
     for _, s in pairs(db.minionSchools or {}) do
         if type(s) == "number" then known = bit.bor(known, s) end
     end
+    for _, s in pairs(db.placedSchools or {}) do -- (1.31.61) traps (FFT.PlacedVote)
+        if type(s) == "number" then known = bit.bor(known, s) end
+    end
     if bit.band(school, known) ~= 0 then return true end
     -- a tick's line, with a spell of yours on that mob whose school isn't learned (one that only
     -- ticks never teaches it: its ticks count as long as it was cast there in the last 40 s)
@@ -3417,6 +3428,41 @@ function FFT.SchoolPossible(p, school, m)
         if not sw.ranged and sw.plate == p.plate and dt >= -SAME_FRAME and dt <= PROC_MAX then return true end
     end
     return false
+end
+
+-- (1.31.61) A trap: a cast the game calls neither harmful nor helpful, whose damage comes when a
+-- mob walks in, and ticks on after (a hunter's 2026-12-08 log, the game's file beside it:
+-- Explosive Trap's blast 1.1-1.6 s after the cast on every mob in it, then a tick every 2 s, each
+-- with its own line). Its school is never seen in its cast's moment, so it was never learned and
+-- its hits took no line. A hit of a school you aren't known to deal, with a damage line of yours
+-- in its own frame, while no cast of yours is in its moment and no totem or pet attack is near,
+-- is a vote for the school of each such cast up to PLACED_WINDOW old: one vote a cast, and 3 for
+-- one school, at least 75% of the votes, teach it. The hit itself still takes no line.
+FFT.placed, FFT.placedVotes = {}, {}
+FFT.PLACED_WINDOW = 80 -- a trap waits up to a minute, then ticks (Explosive Trap's ticked 14 s)
+function FFT.PlacedVote(p, m)
+    local school = p.hit.school
+    if p.hit.miss or not school or school == 1 or not clog.byEvent then return end
+    if m.kind ~= "damage" or m.shield or math.abs(m.t - p.now) > SAME_FRAME then return end
+    if not FFT.NoMinionNow(p.now) then return end
+    for _, c in ipairs(ownCasts) do
+        if math.abs(p.now - c.t) <= SAME_MOMENT then return end
+    end
+    db.placedSchools = db.placedSchools or {}
+    for _, c in ipairs(FFT.placed) do
+        local age = p.now - c.t
+        if not c.voted and age >= 0 and age <= FFT.PLACED_WINDOW and db.placedSchools[c.name] == nil then
+            c.voted = true
+            local v = FFT.placedVotes[c.name] or {n = 0}
+            FFT.placedVotes[c.name] = v
+            v[school], v.n = (v[school] or 0) + 1, v.n + 1
+            Log("  %s, placed %.1fs before: vote for school %d (%d of %d)", c.name, age, school, v[school], v.n)
+            if v[school] >= 3 and v[school] >= 0.75 * v.n then
+                db.placedSchools[c.name] = school
+                Log("  learned: %s hits as school %d (from %d placed)", c.name, school, v.n)
+            end
+        end
+    end
 end
 
 -- The same for a physical hit: it takes a line in its own frame only while something physical of
@@ -3504,6 +3550,7 @@ local function ClogDecide(p)
     if m and not air and not m.shield and not p.hit.miss and p.hit.school and p.hit.school ~= 1
         and not FFT.SchoolPossible(p, p.hit.school, m) then
         if logging then Log("  school %d isn't one you are known to deal, and nothing of yours is unexplained now: no line for it", p.hit.school) end
+        FFT.PlacedVote(p, m)
         m, air = ClogFind(p.now, p.hit, p.plate, true)
         lonely = false
     elseif m and not air and not p.hit.miss and p.hit.school == 1 and not FFT.PhysicalPossible(p, m) then
