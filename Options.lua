@@ -186,12 +186,8 @@ function ns.CreateOptions(FFT)
     Checkbox("showHotTicks", "Show periodic healing",
         "Ticks of Renew, Rejuvenation, Healing Stream Totem and similar. Each spell's tick rhythm is "
         .. "learned the first time you use it outside a group; /fft heals lists what has been learned.")
-    Checkbox("groupHeals", "Group heals that land together",
-        "Heals of yours that land at the same moment, like Chain Heal's three or a Healing Stream "
-        .. "Totem tick on your party, show as one text for the crits and one for the rest "
-        .. "(\"+812, 406\"), at the damage position without names.")
     Button("Preview", "Test", function() if FFT.TestHeals then FFT:TestHeals() end end,
-        "Shows sample heals at the damage position: one alone, then a grouped Chain Heal.")
+        "Shows two sample heals at the damage position.")
 
     -- Incoming
     SubPage("Incoming")

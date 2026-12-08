@@ -10,7 +10,7 @@ as yours.
 
 - Your damage and misses over the enemy's nameplate, in spell school colors, crits bigger, or
   all in one scrolling area if you prefer (Damage options)
-- Your heals, heal-over-time ticks included; heals that land together (Chain Heal, a Healing Stream Totem tick) grouped into one text for the crits and one for the rest
+- Your heals, heal-over-time ticks included
 - Damage and heals you take, with who healed you on direct heals
 - Mana, rage and energy you gain (Mana Spring Totem, potions)
 - Alerts: Windfury, your dispels, cooldowns ready, your target's emotes, entering and leaving combat
