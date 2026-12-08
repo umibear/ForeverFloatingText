@@ -91,6 +91,10 @@ end
 
 -- the frame a time falls in (game events happen at frame times)
 function SIM.FrameOf(t) return math.floor(t / SIM.FRAME + 1e-6) * SIM.FRAME end
+-- GetFramerate (ClientDocumentation.lua: returns a number) says the simulator's own frame rate, so
+-- the addon's frame slack (Core.lua FrameSlack) acts as it does in game. The game's is an average
+-- over recent frames; here every frame is as long. Whole frames a second, so 60 gives no slack.
+function GetFramerate() return math.floor(1 / SIM.FRAME + 0.5) end
 
 local function Schedule(t, prio, fn)
     SIM.seq = SIM.seq + 1

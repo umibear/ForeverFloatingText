@@ -32,6 +32,7 @@
   <label>Others in the raid (comma list)<input id="others" value="0,5,10,20,39" size="16"></label>
   <label>Seconds<input id="duration" value="300" size="5"></label>
   <label>Seeds<input id="seeds" value="1,2,3" size="8"></label>
+  <label>Frames a second<input id="fps" value="60" size="4"></label>
   <label>Your swing's hit after it (s)<input id="delay" value="0.449,0.468" size="11"></label>
   <label style="flex-basis:100%">Patches to Core.lua, one per line: <code>old text =&gt; new text</code>
     <textarea id="patches" placeholder="SWING_MIN, SWING_MAX = 0.40, 0.55 => SWING_MIN, SWING_MAX = 0.42, 0.50"></textarea></label>
@@ -77,7 +78,7 @@ function runOnce(src, config) {
 
 function configLua(o) {
   const patches = o.patches.map(p => "{" + luaStr(p[0]) + "," + luaStr(p[1]) + "}").join(",");
-  return `return {others = ${o.others}, duration = ${o.duration}, seed = ${o.seed}, details = ${o.details},
+  return `return {others = ${o.others}, duration = ${o.duration}, seed = ${o.seed}, fps = ${o.fps}, details = ${o.details},
     swingDelay = {${o.delay.join(",")}}, patches = {${patches}}}`;
 }
 
@@ -97,12 +98,13 @@ async function run(ev) {
     const seeds = nums(document.getElementById("seeds").value);
     const duration = Number(document.getElementById("duration").value) || 300;
     const delay = nums(document.getElementById("delay").value);
+    const fps = Number(document.getElementById("fps").value) || 60;
     const lines = [];
     const t0 = performance.now();
     for (const n of others) {
       for (const seed of seeds) {
         const last = seed === seeds[seeds.length - 1] && n === others[others.length - 1];
-        lines.push(runOnce(sources, configLua({ others: n, duration, seed, details: last, delay, patches })));
+        lines.push(runOnce(sources, configLua({ others: n, duration, seed, fps, details: last, delay, patches })));
         out.textContent = lines.join("\n") + "\n…";
         await new Promise(r => setTimeout(r, 0));
       }

@@ -24,6 +24,10 @@ local CONFIG = assert(load(SIM_CONFIG_SRC))()
 local OTHERS = CONFIG.others or 20
 local DURATION = CONFIG.duration or 300
 local SWING_DELAY = CONFIG.swingDelay or {0.449, 0.468}
+-- CONFIG.fps: frames a second (60 when not given). Events reach the addon once a frame, so at a
+-- lower rate more of them share one moment, and the addon widens its windows by GetFramerate.
+if CONFIG.fps then SIM.FRAME = 1 / CONFIG.fps end
+local FPS = math.floor(1 / SIM.FRAME + 0.5)
 
 ------------------------------------------------------------------------
 -- A repeatable random stream (the same seed gives the same fight)
@@ -513,8 +517,9 @@ end
 
 local precision = (right + wrong) > 0 and 100 * right / (right + wrong) or 100
 local recall = yours > 0 and 100 * right / yours or 100
-local summary = ("%2d others, %ds, seed %d: your hits %d, shown %d (%.1f%%), missed %d, others' shown as yours %d (%.1f%% of what was shown)%s")
-    :format(OTHERS, DURATION, CONFIG.seed or 1, yours, right, recall, yours - right, wrong, 100 - precision,
+local summary = ("%2d others, %ds, seed %d%s: your hits %d, shown %d (%.1f%%), missed %d, others' shown as yours %d (%.1f%% of what was shown)%s")
+    :format(OTHERS, DURATION, CONFIG.seed or 1, FPS ~= 60 and (", %d fps"):format(FPS) or "",
+        yours, right, recall, yours - right, wrong, 100 - precision,
         doubles > 0 and (", shown twice " .. doubles) or "")
 P("%s", summary)
 if CONFIG.details then
