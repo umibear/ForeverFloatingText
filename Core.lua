@@ -337,11 +337,9 @@ local function S(v) -- printable form of a maybe-secret value
     if IsSecret(v) then return "<secret>" end
     return tostring(v)
 end
--- (1.28.14) which hit a "show" / "drop" log line is about (its nameplate and moment): a swing's is
--- decided up to a second later, and several hits are decided at once, in another order
--- (1.31.25) and its school and kind: two hits on one nameplate in one moment, one shown and one
--- dropped, were told apart by nothing (the author's 2026-11-14 14:18 dungeon log, 27050.045: a
--- critical physical hit and a frost one, 37 such moments in that run)
+-- which hit a "show" / "drop" log line is about: its nameplate, moment, school and kind (a swing's is
+-- decided up to a second later, several hits at once in another order, and two hits on one plate in
+-- one moment needed their school and kind to be told apart)
 function FFT.Which(hit) -- (a field, not a local: the file is at Lua's limit of 200 locals)
     if not hit.unit then return "" end
     local kind = hit.crit and " CRITICAL" or hit.glancing and " GLANCING" or hit.blocked and " BLOCK_REDUCED" or ""
@@ -510,23 +508,20 @@ local function Release(t)
 end
 
 ------------------------------------------------------------------------
--- Names in other alphabets (1.31.46)
+-- Names in other alphabets
 ------------------------------------------------------------------------
--- A text drawn with one font file shows squares for the letters the file lacks: a Russian
--- player's name in a heal's text with Friz Quadrata (the author, 2026-12-05). So a readable text
--- is looked at before its font is set: with Cyrillic, Korean or Chinese letters in it, the whole
--- text is set with that alphabet's file (those files have Latin letters and digits too). Every
--- other text is set as before, by the chosen file.
--- The files are the game's stock ones (Blizzard_Fonts_Shared, Shared/Fonts.xml and
+-- A text drawn with one font file shows squares for the letters the file lacks (a Russian
+-- player's name in a heal's text with Friz Quadrata). So a readable text is looked at before its
+-- font is set: with Cyrillic, Korean or Chinese letters in it, the whole text is set with that
+-- alphabet's file (those files have Latin letters and digits too); every other text by the chosen
+-- file. The files are the game's stock ones (Blizzard_Fonts_Shared, Shared/Fonts.xml and
 -- Mainline/Fonts.xml: SystemFont_Med1 pairs FRIZQT__.TTF with 2002.TTF, ARKai_T.ttf, blei00d.TTF
 -- and FRIZQT___CYR.TTF; the number fonts pair ARIALN.TTF with itself for Russian; the quest fonts
 -- pair MORPHEUS with MORPHEUS_CYR.TTF; no family there uses Skurri, so it gets Friz Quadrata's).
--- Each file is tried once on a text never shown, and left out if the game can't use it.
--- Not by a font family of the addon's own (CreateFontFamily, a file per alphabet, set with
--- SetFontObject), which would cover a name the addon can't read too: the first draft did that
--- for every text, and in the author's game sizes changed and the chosen font didn't stay
--- (2026-12-05). Nor are the files asked of the game's font objects: there one had its Russian
--- file replaced by a font with no Cyrillic letters. A hidden name keeps the chosen file.
+-- Each file is tried once on a text never shown, and left out if the game can't use it. Not by a
+-- font family of the addon's own (CreateFontFamily): in the author's game sizes changed and the
+-- chosen font didn't stay. Nor are the files asked of the game's font objects (one had its Russian
+-- file replaced by a font with no Cyrillic letters). A hidden name keeps the chosen file.
 FFT.ALPHABETS = {"korean", "simplifiedchinese", "traditionalchinese", "russian"}
 FFT.STOCK_FONTS = {korean = "Fonts\\2002.TTF", simplifiedchinese = "Fonts\\ARKai_T.ttf",
     traditionalchinese = "Fonts\\blei00d.TTF", russian = "Fonts\\FRIZQT___CYR.TTF"}
@@ -725,10 +720,8 @@ end
 -- A plate going away (mob died, out of range): keep its texts where they were
 -- A nameplate's place on screen (center x, top, scale to UIParent), or nil when it can't be used.
 -- GetCenter/GetTop are SecretWhenAnchoringSecret (SimpleScriptRegionAPIDocumentation, Forever
--- 1.60.1), and in a dungeon nameplates' were: 1.15.4 did math on them there, which throws, and
--- every hit decided by the Combat Log was lost (dungeon log 2026-11-06 19:50).
--- (1.23.3) The reads are one fixed function and the checks plain ifs: before, each call made a new
--- function and a table, and it runs for every hit on a nameplate (others' too).
+-- 1.60.1), and in a dungeon nameplates' were: math on them throws, and every hit was lost (the
+-- author's 2026-11-06 dungeon log). One fixed function and plain ifs: it runs for every hit.
 local function ReadPlace(plate)
     local x = plate:GetCenter()
     return x, plate:GetTop(), plate:GetEffectiveScale(), UIParent:GetEffectiveScale()
@@ -789,11 +782,10 @@ local function HitOpts(hit, opts)
     return opts
 end
 
--- (1.31.19) A physical hit's color once it is known what it was. BuildHit picks it as the hit
--- comes, before anyone knows whose it is: the auto-attack color unless a cast of yours finished in
--- the last 0.05 s. So Windfury's attacks (spell damage, not swings) drew as auto attacks, and a
--- swing's hit landing just after any cast of yours as an ability. The author's choice,
--- 2026-11-14: Windfury attacks in the physical color. swing: true for a swing's own hit.
+-- A physical hit's color once it is known what it was: BuildHit picks it as the hit comes, before
+-- anyone knows whose it is (the auto-attack color unless a cast of yours finished in the last
+-- 0.05 s). Windfury attacks take the physical color (the author's choice). swing: true for a
+-- swing's own hit.
 function FFT.Recolor(hit, swing)
     if hit.miss or hit.school ~= 1 then return end
     hit.color = (swing and db.schoolColors) and Color("colorAuto") or SchoolColor(1)
@@ -918,18 +910,12 @@ local SWING_MIN, SWING_MAX = 0.40, 0.55
 -- (1.28.0) from 0.39: Flurry's 0.415 s hits can show as 0.400 at 60 frames a second (the simulator
 -- floored 9 of them to 0.3999 and dropped them); pets' hits were 0.38 s or sooner
 SWING_MIN = 0.39
--- (1.23.2) In a form the hit comes sooner. Ghost Wolf (GetShapeshiftFormID() 16 =
--- SHAMAN_GHOST_WOLF_FORM, Blizzard_FrameXMLBase/Constants.lua): 0.331-0.396 s after PLAYER_SWING
--- in all 7 swings of the author's 2026-11-08 logs (08:31 and 08:33, solo: 0.331 x3, 0.396 x4), so every
--- one fell under SWING_MIN and was dropped. The delays come in steps of ~0.065 s (0.331, 0.396;
--- out of form 0.461, now and then 0.526). Other forms (a druid's) aren't measured: they keep the
--- normal timing until a log shows theirs.
--- (1.26.3) The weapon's swing time doesn't set the delay. 1.25.1 scaled these windows by
--- swingDuration / 3.30 (Flurry's 2.95 s swings hit after 0.415 s, 08:33 log), but with the author's +30%
--- attack speed buff (2026-11-09 09:59 log) "weapon 2.54s" swings still hit after 0.461 s (every one
--- of 20), and the 0.31-0.42 window dropped them all. Only Flurry shortens it: 0.415-0.416 s at 2.95 s
--- and at 2.27 s (buff and Flurry). The normal window takes both. Ghost Wolf with Flurry: 0.292 s
--- (08:33 log 555424.777), so its window starts at 0.28.
+-- In a form the hit comes sooner: Ghost Wolf (GetShapeshiftFormID() 16 = SHAMAN_GHOST_WOLF_FORM,
+-- Blizzard_FrameXMLBase/Constants.lua) 0.331 or 0.396 s after PLAYER_SWING, with Flurry 0.292
+-- (the author's 2026-11-08 logs). Other forms (a druid's) keep the normal timing until measured.
+-- The weapon's swing time doesn't set the delay: under an attack speed buff "weapon 2.54s" swings
+-- still hit after 0.461 s (20 of 20, the 2026-11-09 09:59 log). Only Flurry shortens it (0.415),
+-- and the normal window takes both.
 local SWING_NORMAL = {min = SWING_MIN, max = SWING_MAX, expected = 0.46}
 local SWING_BY_FORM = {
     [16] = {min = 0.28, max = 0.43, expected = 0.36}, -- Ghost Wolf
@@ -948,16 +934,13 @@ local function FrameSlack()
     return math.max(0, math.min(1 / fps - 1 / 60, 0.035))
 end
 
--- (1.28.14) Which swings hit sooner (Flurry) is learned by the weapon's swing time. The author's
--- 2026-11-10 15:25 dungeon log, each swing's own hit known from the game's combat log file: all 23
--- plain swings at "weapon 2.95s" hit after 0.408-0.417 s and all 22 at 3.30 s (and 3.68, 4.12:
--- slowed) after 0.459-0.468; with a cast 0.884-0.890 against 0.988-1.000. The swing time alone
--- can't say it (a +30% speed buff: 2.54 s and still 0.461, see above), so each swing time seen is
--- counted: a plain swing with one hit in its window, no cast, no proc, puts its delay on one side.
--- From 3 such swings with 4 of 5 on one side, a swing at that time expects that delay, and its
--- cast and Windfury windows are the narrow ones around it. In that log a Flurry swing's Dodge at
--- 0.416 s lost to a stranger's at 0.498 (17982.947: 0.46 was expected, both "as close"), and a
--- hit at 0.416 to one at 0.487 (18025.887). Kept for the session only.
+-- Which swings hit sooner (Flurry) is learned by the weapon's swing time, as the swing time alone
+-- can't say it (a +30% speed buff: 2.54 s and still 0.461, see above). A plain swing with one hit
+-- in its window, no cast, no proc, puts its delay on one side; from 3 such swings with 4 of 5 on
+-- one side, a swing at that time expects that delay, and its cast and Windfury windows are the
+-- narrow ones around it. Kept for the session only. The author's 2026-11-10 15:25 dungeon log, the
+-- game's file beside it: 23 of 23 swings at "weapon 2.95s" hit after 0.408-0.417 s, 22 of 22 at
+-- 3.30 s after 0.459-0.468.
 local SWING_QUICK = {own = 0.415, extra = 0.472, proc = 0.91, split = 0.438}
 SWING_QUICK.delays = {} -- "2.95" -> {quick = n, normal = n} (fields, not locals: Lua allows 200 a file)
 function SWING_QUICK.Key(speed)
@@ -988,50 +971,34 @@ function SWING_QUICK.Learn(sw, d)
     end
 end
 
--- (1.29.0) A weapon's swings may hit after more than one delay. The author's 2026-11-10 18:53 log
--- (solo, a new weapon, "weapon 3.10s", the game's combat log file beside it, no one else on those
--- mobs): plain swings hit after 0.360-0.373 s (20), 0.464-0.468 (16) or 0.728-0.734 (12), in no
--- order and whatever came before; with the old weapon (3.30 s) always 0.461. Unarmed while
--- disarmed ("weapon 2.00s") 0.360-0.366. The two outer ones were outside the swing window, and 47
--- of the 50 hits dropped were these swings or the Windfury hits that follow the same delays.
--- So the delays are learned per swing time, outside a group only, from a plain swing whose only
--- physical hit on its mob came 0.15-0.80 s after it (no cast, no proc, the swing's own line
--- agreeing hit or miss: Sight), and from a plain swing taken in its window (ResolveSwing). One seen
--- 3 times is a delay of that weapon (`ForeverFloatingTextDB.swingAnims`, kept across sessions;
--- /fft forget clears it): a hit within 0.025 s of it is the swing's, in a group too.
+-- A weapon's swings may hit after more than one delay: the author's 2026-11-10 18:53 log (solo, a
+-- new weapon, "weapon 3.10s", the game's file beside it) has plain swings at 0.360-0.373,
+-- 0.464-0.468 and 0.728-0.734 s in no order; the outer two fell outside the swing window. So the
+-- delays are learned per swing time, outside a group only, from a plain swing whose only physical
+-- hit on its mob came 0.15-0.80 s after it (no cast, no proc, the swing's own line agreeing hit or
+-- miss: Sight), and from a plain swing taken in its window (ResolveSwing). One seen 3 times is a
+-- delay of that weapon (`ForeverFloatingTextDB.swingAnims`, kept across sessions; /fft forget
+-- clears it): a hit within 0.025 s of it is the swing's, in a group too.
 SWING_QUICK.ANIM_TOL = 0.025
 SWING_QUICK.ANIM_SEEN = 3
--- With a learned delay of 0.6 s or more ("long"), from the same log: a cast before its hit moved
--- it to 1.494 / 1.496 s (30209.011, Stormstrike in the swing's frame; 30282.250, Stormstrike
--- +0.570), where the others' moved to 0.996-0.998 as before; a Windfury proc's second attack came
--- 0.755 s after the lines, not 0.50 (30473.604, 30476.705), and the swing's own hit 0.755 s plus
--- that delay after them (1.477-1.482: 30352.727, 30473.604, 30476.705); otherwise 0.50 plus the
--- swing's delay (0.964 x3, 0.862 at 30458.068). The first attack came at half of a learned delay:
--- 0.179-0.182 (half of 0.366), 0.229-0.231, 0.361-0.366 (half of 0.732).
--- (1.29.1) The cast-delayed moment scales with the long delay as the delays do with Flurry: the
--- author's 2026-11-10 19:58 log (solo, the game's file; no one else on those mobs), Flurry swings
--- ("weapon 2.77s", delays learned 0.320 / 0.414 / 0.651, 0.89 of the plain ones) with Stormstrike
--- +0.596 (34136.259) and Earth Shock +0.481 (34151.090) hit 1.334 and 1.338 s after: 0.651 x
--- 1.495 / 0.732 = 1.330.
+-- With a learned delay of 0.6 s or more ("long"), from the same log: a cast before the hit moves
+-- it to 1.495 s (the others' to 0.995 as before); after a Windfury proc the second attack comes
+-- 0.755 s after the lines and the swing's own hit 0.755 s plus that delay after them (else 0.50
+-- plus the swing's delay); the first attack at half of a learned delay. With Flurry the
+-- cast-delayed moment scales as the delays do: 0.651 x 1.495 / 0.732 = 1.330, seen 1.334 / 1.338
+-- (the 2026-11-10 19:58 log, solo, the game's file beside it).
 SWING_QUICK.CAST_LONG = 1.495
 SWING_QUICK.CAST_LONG_RATIO = 1.495 / 0.732
 SWING_QUICK.SLOT_LONG = 0.755
 SWING_QUICK.LINES_LATE = 0.08 -- (1.31.13) a proc's lines this long after its swing may time its hits from the swing (ExtraAttackLine)
--- (1.29.1) Windfury's attacks don't speed up with Flurry, the swing's own hit does: with the old
--- weapon 0.23 / 0.50 with or without Flurry, the swing 0.96 or 0.91 (NOTES.md); in the 19:58 log a
--- Stormstrike's proc with Flurry up (34136.853) hit at 0.365 and 0.502, half of the plain 0.732 and
--- the usual second slot, while the last swing's (Flurry's) delays were 0.320 / 0.414 / 0.651. So
--- the slots go by the slowest delays learned for a swing time seen in the last minute (Flurry's are
--- quicker; a +30% speed buff left the delay as it was): SWING_QUICK.BaseAnims.
+-- Windfury's attacks don't speed up with Flurry, the swing's own hit does (with Flurry up a proc's
+-- attacks came at half of the plain 0.732 and at 0.50, the 2026-11-10 19:58 log). So the slots go
+-- by the slowest delays learned for a swing time seen in the last minute: SWING_QUICK.BaseAnims.
 SWING_QUICK.recent = {} -- swing time -> when last seen
--- (1.31.42) Or of a slower swing time of the weapon that those are a scaled copy of, seen lately
--- or not: a long haste buff leaves only hasted swing times in the last minute. The author's
--- 2026-11-30 18:09 log (a 40-player battleground, the game's combat log file beside it; weapon
--- 3.70 s with a delay of 0.463, under a haste buff and Flurry 3.22 / 2.48 s with 0.403 / 0.309,
--- each the plain delay x its swing time / 3.70): the "half of a learned delay" slot stood 0.155
--- or 0.20 s after the lines, and 4 strangers' hits 0.15-0.18 s after them were shown as Windfury's
--- (767226.012, 767231.205, 767243.548, 767472.551); each proc's own attacks, 0.213-0.222 s after
--- the lines as ever, then had no line.
+-- Or of a slower swing time of the weapon that those are a scaled copy of, seen lately or not: a
+-- long haste buff leaves only hasted swing times in the last minute, and the slot at half of a
+-- hasted delay let strangers' hits 0.15-0.18 s after the lines in, each costing the proc's own
+-- attack at 0.21-0.22 s (the author's 2026-11-30 battleground log, the game's file beside it).
 function SWING_QUICK.BaseAnims()
     local now, best, bestKey = GetTime(), nil, nil
     for key, t in pairs(SWING_QUICK.recent) do
@@ -1072,14 +1039,11 @@ function SWING_QUICK.Anims(key)
     SWING_QUICK.sorted[key] = {list = list, out = #out > 0 and out}
     return #out > 0 and out or nil
 end
--- (1.31.11) The delays for a swing time not learned yet, from those learned at another swing time
--- seen in the last minute (the same weapon, faster or slower), scaled by the swing times: Flurry and
--- a 15% haste buff scale the delay as they scale the swing (the author's 2026-11-13 08:08 log, with
--- the game's file: 3.60 s 0.464, hasted 3.13 s 0.403, Flurry 2.41 s 0.309, 2.77 s 0.355: each
--- within 0.002 of 0.464 x its swing time / 3.60; the 2026-11-09 Flurry, 3.30 -> 2.95 s, 0.461 ->
--- 0.415). Not every speed-up does (a +30% buff in the 2026-11-09 09:59 log, 2.54 s, kept 0.461),
--- and that one stays in the plain window. Before, each new swing time waited for its own 3 swings
--- (a Flurry swing at 0.309 dropped until then). Learned ones always win.
+-- The delays for a swing time not learned yet, from those learned at another swing time seen in the
+-- last minute (the same weapon, faster or slower), scaled by the swing times: Flurry and a 15% haste
+-- buff scale the delay as they scale the swing (each within 0.002 of 0.464 x its swing time / 3.60,
+-- the author's 2026-11-13 08:08 log, the game's file beside it). Not every speed-up does (a +30%
+-- buff kept 0.461), and that one stays in the plain window. Learned ones always win.
 function SWING_QUICK.DelaysFor(key)
     local own = SWING_QUICK.Anims(key)
     local s = tonumber(key)
@@ -1095,19 +1059,12 @@ function SWING_QUICK.DelaysFor(key)
             end
         end
     end
-    -- (1.31.47) None seen lately: from the weapon's nearest slower learned swing time. The saved
-    -- delays are the main-hand weapon's own since 1.31.16 (swingWeapon), so "seen in the last
-    -- minute" is no longer what says they are this weapon's. The author's 2026-12-06 log, from
-    -- its reload at 12:13:42 (a party of two, where nothing is learned): a new weapon, 3.30 s,
-    -- with delays learned only under a haste buff (2.87 s 0.404, 2.21 s 0.309) that was gone by
-    -- then. Its Flurry swings, 2.54 s, hit after 0.353-0.360 s (0.404 x 2.54 / 2.87 = 0.358),
-    -- 0.764-0.767 with a cast, 0.847-0.857 after a proc, and 1.95 s ones after 0.270-0.272 (0.309
-    -- x 1.95 / 2.21): 0 of 43 swings took their hit, a Parry at +0.360 among them (1235323.499).
-    -- Only from a slower one: haste and Flurry scale the delay, a slow lengthens the swing and
-    -- leaves it (SWING_QUICK.LateInWindow). The 2026-11-30 16:57 log replayed with any nearest
-    -- one: "weapon 3.81s" (3.70 s slowed), its own hit at +0.462 as unslowed, and a center at
-    -- 0.463 x 3.81 / 3.70 made a stranger's at +0.475 "as close": both dropped (762486.991).
-    -- Not without a weapon's item ID: the list may then hold several weapons' swings.
+    -- None seen lately: from the weapon's nearest slower learned swing time (the saved delays are
+    -- the main-hand weapon's own, swingWeapon). Haste and Flurry scale the delay, while a slow
+    -- lengthens the swing and leaves it (SWING_QUICK.LateInWindow), so never from a faster one.
+    -- The author's 2026-12-06 log, a new weapon whose delays were learned only under a haste buff
+    -- since gone: 0 of 43 Flurry swings took their hit before this. Not without a weapon's item ID:
+    -- the list may then hold several weapons' swings.
     if #out == 0 and db.swingWeapon and db.swingAnims then
         local near, nearS
         for k, list in pairs(db.swingAnims) do
@@ -1122,28 +1079,15 @@ function SWING_QUICK.DelaysFor(key)
     table.sort(out)
     return #out > 0 and out or nil
 end
--- (1.31.13) A swing time whose learned delays all lie outside the plain window goes by them alone.
--- The author's 2026-11-13 10:28 dungeon log (party of five, the game's combat log file beside it;
--- weapon 3.60 s with a delay of 0.464, its Flurry swings 2.77 s with 0.355, learned solo). The
--- 2.77 s swings kept the plain window (0.39-0.55, expected 0.46) and the cast and proc windows
--- measured around 0.46 beside their own delay, and so:
---   - with a cast before its hit a 2.77 s swing's number came 0.763-0.769 s after it, 12 of 12
---     (0.355 x 2.15, the factor SWING_QUICK.ExtraFit uses; the casts 0.00-0.35 s after the swing,
---     those at 0.40-0.78 s left it at 0.355). The late window looked at 0.862-1.060: all 12 dropped,
---     and 8 strangers' hits shown for them (182625.646: its own at +0.763, one at +0.914 shown);
---   - a stranger's hit at +0.46 was "as close" as its own at +0.355, and both were dropped
---     (181899.720: +0.353 and +0.471; 181908.043: +0.357 and +0.469);
---   - after an enchant proc the window around the lines + 0.96 stayed open beside 0.50 + 0.355
---     (183545.919: a hit at the lines + 0.959 shown, not the author's).
--- So for such a swing time: the plain hit only at a learned delay, a cast-delayed one at the delay +
--- CastAdd (0.763), after a proc at 0.50 + the delay, and "expected" is a learned delay. Only once
--- the delays are well known: 10 sightings or more, and less than 2 of any delay not yet learned
--- (a weapon with several delays learns them one by one: in the 2026-11-10 18:53 log, replayed with
--- no such guard, 0.366 was learned first and two swings at 0.46 were lost). A swing time with a
--- learned delay inside the plain window is as before (3.60 s: 0.464), and so is one whose delays
--- are only scaled from another's (DelaysFor: the +30% speed buff of 2026-11-09 kept 0.461).
--- Replayed against the game's file: 661 -> 684 of the author's 775 hits shown, 59 -> 51 of others';
--- the 2026-11-11 dungeon log the same decisions.
+-- A swing time whose learned delays all lie outside the plain window goes by them alone: the plain
+-- hit only at a learned delay, a cast-delayed one at the delay + CastAdd (x 2.15), after a proc at
+-- 0.50 + the delay, and "expected" is a learned delay. Kept to the plain window (0.39-0.55,
+-- expected 0.46), such swings lost their cast-delayed hits (0.763-0.769 s, 12 of 12) to
+-- strangers', tied with strangers' hits at +0.46, and took a stranger's at the lines + 0.96 after a
+-- proc (the author's 2026-11-13 10:28 dungeon log, the game's file beside it). Only once the delays
+-- are well known: 10 sightings or more, and less than 2 of any delay not yet learned (a weapon with
+-- several delays learns them one by one). A swing time with a learned delay inside the plain
+-- window is as before, and so is one whose delays are only scaled from another's (DelaysFor).
 function SWING_QUICK.Only(sw)
     local list = sw.speed and db and db.swingAnims and db.swingAnims[sw.speed]
     local own = list and SWING_QUICK.Anims(sw.speed)
@@ -1166,27 +1110,16 @@ end
 function SWING_QUICK.Long(anims)
     return anims and anims[#anims] >= 0.6 and anims[#anims] or nil
 end
--- (1.31.41) A learned delay inside the plain window has its cast-delayed moment too: the delay x
--- 2.15 (SWING_QUICK.CastAdd), as for a swing time that goes by its delays alone. The late window
--- was looked for around 0.46 s' moment only (0.862-1.060, chosen by the distance to 0.994), which a
--- hasted weapon's swing isn't at. The author's 2026-11-30 16:57 log (a 40-player battleground, the
--- game's combat log file beside it; "weapon 3.22s", delay learned 0.403: 3.70 s and 0.463 under a
--- 15% haste), swing 762543.908 with a totem cast 0.335 s after it: its own crit came at +0.862
--- (0.403 x 2.15 = 0.867), a hair under the window's edge, and was dropped; a stranger's crit at
--- +1.043 was shown for it. The same swing time's other cast-delayed hits there: 0.864, 0.864,
--- 0.867. So these moments are late centers: a hit within ANIM_TOL of one is a late candidate, and
--- the nearest to one wins (ResolveSwing). Added after the long delay's, which stays first
--- (AddSwingCandidate waits for it).
--- (1.31.42) And for a delay outside the plain window, scaled from another swing time's or not yet
--- well known: the 2026-11-30 18:09 log, "weapon 2.53s" (the 2.48 s swing under a slow; its delay
--- scaled from the others', 0.317), with a cast before its hit: its own number at +0.681 and +0.682
--- (0.317 x 2.15), both dropped, and a stranger's at +1.008 and +0.947 in the wide window shown
--- (767437.116, 767443.751).
--- Scaled delays only for a swing time faster than one learned (haste scales the delay): a slow
--- lengthens the swing and leaves the delay, so a slowed swing's scaled late moment is wrong. The
--- 2026-11-22 18:29 dungeon log replayed, 135032.945: "weapon 4.62s" (3.70 s slowed) with a cast,
--- its own hit at +0.999 as unslowed; a center at 0.579 x 2.15 = 1.244 made a stranger's hit at
--- +1.234 "as close", and both were dropped.
+-- A learned delay inside the plain window has its cast-delayed moment too: the delay x 2.15
+-- (SWING_QUICK.CastAdd). The late window around 0.46 s' moment (0.862-1.060) missed a hasted
+-- weapon's: in the author's 2026-11-30 battleground log a 0.403 delay's own crit came at +0.862,
+-- just under its edge, and a stranger's at +1.043 was shown. So these moments are late centers: a
+-- hit within ANIM_TOL of one is a late candidate, and the nearest to one wins (ResolveSwing). Added
+-- after the long delay's, which stays first (AddSwingCandidate waits for it). Also for a delay
+-- outside the plain window, scaled from another swing time's or not yet well known. Scaled delays
+-- only for a swing time faster than one learned (haste scales the delay): a slow lengthens the
+-- swing and leaves the delay, so a slowed swing's scaled late moment is wrong (a center at 1.244
+-- made a stranger's hit "as close" to the author's own at +0.999, the 2026-11-22 dungeon log).
 function SWING_QUICK.LateInWindow(sw)
     local s = tonumber(sw.speed)
     if not sw.learnedHere then
@@ -1213,18 +1146,15 @@ function SWING_QUICK.Near(anims, d, tol)
     end
     return best
 end
--- (1.31.16) The learned delays are a weapon's (its attack animations set them), but they were kept
--- by swing time alone, for every weapon and character of the account: the author's saved "3.13"
--- held two weapons' swings (one's own swing time, another's 3.60 s under a 15% haste buff), and a
--- weapon replaced days before still had its three delays there, for any later weapon to inherit at
--- that swing time. Now ForeverFloatingTextDB.swingAnims holds the delays of the main-hand weapon
--- in use (swingWeapon: its item ID); another weapon's are put away by item ID (swingAnimsBy, the 8
--- last used) and come back with it. The first weapon seen takes what was learned before.
--- GetInventoryItemID("player", 16): Blizzard's own UI reads the main hand this way
--- (EquipmentManager.lua); it isn't in the generated API docs, so whether it can be hidden isn't
--- known: nothing readable, nothing changes, and each fight's start logs what it gave.
--- A swing time not swung at for 30 days is forgotten (CleanLearned), so what an older weapon left
--- under the first one goes too.
+-- The learned delays are a weapon's (its attack animations set them), so they are kept by weapon:
+-- by swing time alone one swing time held two weapons' delays, and a replaced weapon's stayed for
+-- the next one to inherit. ForeverFloatingTextDB.swingAnims holds the delays of the main-hand
+-- weapon in use (swingWeapon: its item ID); another weapon's are put away by item ID
+-- (swingAnimsBy, the 8 last used) and come back with it. The first weapon seen takes what was
+-- learned before. GetInventoryItemID("player", 16): Blizzard's own UI reads the main hand this
+-- way (EquipmentManager.lua); it isn't in the generated API docs, so whether it can be hidden
+-- isn't known: nothing readable, nothing changes, and each fight's start logs what it gave. A
+-- swing time not swung at for 30 days is forgotten (CleanLearned).
 SWING_QUICK.KEEP_WEAPONS, SWING_QUICK.KEEP_SECONDS = 8, 30 * 86400
 function SWING_QUICK.MainHand()
     if not GetInventoryItemID then return nil end
@@ -1323,15 +1253,12 @@ function FFT.IsTarget(unit)
     return ok and Plain(same) == true
 end
 
--- (1.31.22) A killing swing's number does come: through your target, once the dead mob's nameplate
--- is gone (the author's 2026-11-14 11:20 log, solo, the game's file beside it: `target WOUND` 0.461
--- and 0.463 s after killing swings at 14356.922 and 14444.076, and a Windfury attack's and its
--- swing's 0.50 and 1.00 s after the one at 14656.580; 5 such numbers in 12 minutes, all dropped).
--- FFT.Rekey at the plate's removal was meant to carry the swing over to the target's own key and
--- didn't (why isn't known: the removal is logged from now on). So each swing and cast remembers
--- whom it was at (the target's GUID where readable, else the count of target changes), and a hit
--- reported for your target with no nameplate first takes over what you did at that same target
--- under its plate (FFT.Adopt). Another target never does: its GUID, or the count, differs.
+-- A killing swing's number does come: through your target, once the dead mob's nameplate is gone
+-- (the author's 2026-11-14 11:20 log, the game's file beside it: 5 such numbers in 12 minutes, all
+-- dropped before). So each swing and cast remembers whom it was at (the target's GUID where
+-- readable, else the count of target changes), and a hit reported for your target with no
+-- nameplate first takes over what you did at that same target under its plate (FFT.Adopt).
+-- Another target never does: its GUID, or the count, differs.
 FFT.targetEpoch = 0
 function FFT.TargetMark()
     local ok, guid = pcall(UnitGUID, "target")
@@ -1360,28 +1287,17 @@ function FFT.Adopt(key)
     end
 end
 
--- (1.30.5) Windfury Totem's extra swing. Since the 2026-11-11 patch the totem works beside the weapon
--- enchant; its proc on you is SPELL_EXTRA_ATTACKS 8516 "Windfury Totem" and an ordinary extra swing
--- (the game's file, 12:46 log), which comes as a second PLAYER_SWING with a plain swing line and the
--- feed's EXTRA_ATTACKS notice, 0.10-0.12 s after the first swing or in its frame. Of the pair's two
--- hits one comes at the plain delay and one ~1.46 s after the first swing: 1.461, 1.463, 1.408
--- (12:53 log 17851.842, 17893.051, 17943.139), with Flurry 1.303 (12:46 log 17417.305), 0.89 of it
--- as a Flurry swing's delays are; a Stormstrike 1.447 s after moved it to 1.988 (17989.289, the
--- 0.534 a cast adds). 1.30.4 dropped every one. Which of the pair is the first swing's isn't known
--- (no crit told them apart); both are yours, so the extra swing takes the late one.
--- Main hand only (a dual wielder's off-hand swing isn't an extra one), shamans only (timed on one;
--- other extra attacks, a trinket's, aren't measured). On a killing swing the extra swing never
--- comes, or its hit isn't taken.
--- (1.30.6) Never timed as a plain swing (0.39-0.55 s after itself): none of the pair's hits ever
--- came there, so with the swings 0.10 s apart only a stranger's hit could, and it was shown as
--- yours (sim/tests.lua).
--- (1.30.7) In a group as solo (1.30.5 looked there as for a plain swing, 1.30.6 not at all, for
--- want of a group log). The author's 2026-11-11 16:33 log, in a group with a warrior, the game's
--- file beside it: 3 pairs, the late hit 1.305 s (Flurry, 31198.247) and 1.463 s (31167.658) after
--- the first swing, as solo, both dropped by 1.30.6; a Stormstrike in the pair's own frame moved
--- the first swing's hit (+0.999) but not the late one; the warrior's own hit came 0.12 s after it
--- (+1.580), outside the window. And the first number is the first swing's: a crit swing's came
--- as a crit at +0.413 (31197.355).
+-- Windfury Totem's extra swing (since the 2026-11-11 patch, beside the weapon enchant): its proc is
+-- SPELL_EXTRA_ATTACKS 8516 and an ordinary extra swing, a second PLAYER_SWING with a plain swing
+-- line and the feed's EXTRA_ATTACKS notice, 0.10-0.12 s after the first swing or in its frame. Of
+-- the pair's two hits one comes at the plain delay and one ~1.46 s after the first swing (Flurry
+-- 1.30, 0.89 of it, as its delays are; a cast in between adds 0.534), solo and in a group alike
+-- (the author's 2026-11-11 logs, the game's file beside them). The first number is the first
+-- swing's (a crit swing's came as a crit), so the extra swing takes the late one. Never timed as a
+-- plain swing: none of the pair's hits came 0.39-0.55 s after the extra, so only a stranger's
+-- could (sim/tests.lua). Main hand only (a dual wielder's off-hand swing isn't an extra one),
+-- shamans only (other extra attacks, a trinket's, aren't measured). On a killing swing the extra
+-- swing never comes, or its hit isn't taken.
 SWING_QUICK.EXTRA = {gap = 0.15, at = 1.46, flurry = 1.30, before = 0.07, after = 0.05}
 function SWING_QUICK.MarkExtra(sw, now)
     if sw.ranged or sw.form or sw.hand ~= 0 then return end
@@ -1467,13 +1383,10 @@ end
 
 -- Only spells the game calls harmful (C_Spell.IsSpellHarmful): a buff totem dropped just as
 -- your Flame Shock ticked was once taken for the tick's cause (seen in game).
--- (1.28.0) Casts you asked for come with UNIT_SPELLCAST_SENT first; a spell an item or a talent
--- triggers doesn't (not confirmed by a log yet: a cast with no SENT is logged as such). In the
--- 2026-11-09 09:59 log a "Fireball" came in the swing's frame twice (560345.002, 560373.410) and
--- the swing still hit at 0.461 s: a proc, which doesn't delay the swing as Stormstrike does.
--- Confirmed in the 2026-11-09 14:54 log: "Fireball" came with no SENT 14 times of 14. Ghost Wolf, First
--- Aid and Leatherworking once each too, but those were this list being wiped every 100 entries
--- between a long cast's SENT and its end: entries now go by age (a minute), never all at once.
+-- Casts you asked for come with UNIT_SPELLCAST_SENT first; a spell an item or a talent triggers
+-- doesn't (an item's "Fireball" came with no SENT 14 of 14 times, the 2026-11-09 14:54 log), and
+-- doesn't delay the swing as Stormstrike does. Entries go by age (a minute), never all at once:
+-- wiping the list every 100 entries lost a long cast's SENT.
 local sentGUIDs, sentN = {}, 0
 function FFT:NoteCastSent(castGUID)
     castGUID = Plain(castGUID)
@@ -1534,22 +1447,18 @@ end
 function FFT:ForgetPlateDots(plate) dots[plate] = nil end
 
 ------------------------------------------------------------------------
--- Your totems, guardians and pet (1.14.0)
+-- Your totems, guardians and pet
 ------------------------------------------------------------------------
--- Seen in game (probe log 2026-11-06 16:31, in a group, Combat restriction on):
---   - with the CVar nameplateShowFriendlyPlayerTotems = 1 your Searing Totem gets a nameplate
---     unit, and UnitIsOwnerOrControllerOfUnit("player", it) reads true (a groupmate's pet: false)
---   - each of its attacks fires UNIT_SPELLCAST_SUCCEEDED for that unit with a readable spellID
---     (3606), although the docs make cast info secret for units other than you and your pet
---   - all 9 Fire hits that were dropped landed 0.12-0.33s after one of those casts, one per cast
--- Your pet's casts are readable by the docs (SecretWhenUnitSpellCastRestricted exempts the pet).
--- Nothing here is about one class: any unit you own that casts is matched the same way.
+-- With nameplateShowFriendlyPlayerTotems = 1 your Searing Totem gets a nameplate unit that
+-- UnitIsOwnerOrControllerOfUnit("player", it) reads as yours, and each of its attacks fires
+-- UNIT_SPELLCAST_SUCCEEDED for it with a readable spellID (3606), although the docs make cast info
+-- secret for units other than you and your pet (seen in game, 2026-11-06, in a group). Your pet's
+-- casts are readable by the docs (SecretWhenUnitSpellCastRestricted exempts the pet). Nothing here
+-- is about one class: any unit you own that casts is matched the same way.
 -- One cast claims one hit of its spell's learned school in the window after it: on the mob it
--- targets when the game lets that be read, otherwise one hit on any mob.
--- 1.14.1: the window was 0.5s; the 1.14.0 log (16:42) had a hit 0.46s after its cast.
--- 1.14.2: the 1.14.1 log (16:47) had hits 0.64s and 0.66s after their casts (the totem's bolt
--- flies; farther mobs take longer), so 0.10-0.66s seen in all. Still far below the 2.3-2.9s
--- between Searing Totem's attacks, so one cast can't take the next one's hit.
+-- targets when the game lets that be read, otherwise one hit on any mob. Its hit came 0.10-0.66 s
+-- after the cast (the totem's bolt flies), far below the 2.3-2.9 s between Searing Totem's
+-- attacks, so one cast can't take the next one's hit.
 local MINION_WINDOW = 1.0
 local ownMinions = {}       -- nameplate unit token -> true: your totems/guardians with a plate
 local minionCasts = {}      -- {t, id, name, unit, plate (its target's plate, or nil), claimed = {}, any}
@@ -1777,34 +1686,13 @@ local SWING_MARGIN = 0.008  -- (1.21.0) fallback: a rival hit this much farther 
 -- The oldest of your swings at this mob whose hit could be this one (not taken yet)
 -- meleeOnly (Combat Log mode, 1.17.0): a ranged shot's hit isn't on the melee timing, and taken
 -- here it would leave its own Combat Log line unused for someone else's hit; it goes by its line.
--- (1.23.4) A swing in the same frame as an attack of yours lands later. The author's 2026-11-08 12:02 log
--- (solo, Combat Log in use): at 481349.168 PLAYER_SWING (a "swing" line, so it hit), Stormstrike's
--- cast and its own school 1 hit all came in one frame; the swing's hit came at 481350.162, 0.994 s
--- after it, past SWING_MAX, and was dropped. As if the swing's animation waited for Stormstrike's:
--- 0.994 = 0.461 + 0.533. A Stormstrike 0.45 s before a swing didn't delay it (481355.547 ->
--- swing 481355.998 -> hit 481356.460, 0.462 s). Only that one case is measured, so the window is
--- one ~0.065 s step either side of it (the delays come in such steps, see SWING_BY_FORM), and it
--- opens only when no hit came in the swing's normal window: a swing has one hit, so a normal one
--- uses the swing up first (ResolveSwing runs at most 0.57 s after it, before this window opens).
--- Any harmful cast of yours in the swing's frame counts (ownCasts); whether a spell like Earth
--- Shock delays it too isn't seen yet, and the log line names the cast so a log can tell.
--- (1.25.1) Four more in the 2026-11-09 08:33 log, 0.993-0.999 s. And a Stormstrike 0.104 s *after*
--- the swing delayed it the same (555382.878 -> 555383.876, 0.998 s; dropped by 1.25.0), so a cast
--- up to SWING_CAST_AFTER after the swing counts too. The delay is the swing's own plus the cast's
--- ~0.534 s, one ~0.065 s step either side: 0.93-1.06 around 0.994.
--- (1.26.3) The 2026-11-09 09:59 log: any cast of yours before the swing's hit delays it, and to the
--- same ~0.995 s however late it came: Stormstrike in the frame (0.997, 0.994), +0.111 (0.996) and
--- +0.439 (0.995); Earth Shock +0.113 (0.998); Totemic Recall, not harmful, +0.294 (0.997). So every
--- cast counts (anyCasts), up to just before the swing's normal hit.
--- (1.28.13) The author's 2026-11-10 13:50 log (solo; the game's own combat log file beside it, no one
--- else on these mobs), 4 swings dropped, all delayed by a cast:
---   - A Flurry swing waits less: 0.886 s (12134.959, Earth Shock in its frame) and 0.887 s
---     (12137.976, Stormstrike +0.295), as its plain hit comes at 0.415 not 0.461. So the late window
---     reaches down to 0.862 (`before` 0.132; was 0.064, 0.93-1.06). Whether a swing has Flurry can't
---     be told: an attack speed buff shortens the swing's time too, and not the delay (NOTES.md).
---   - A Windfury swing waits too: a Stormstrike 0.808 s after the proc, before the swing's own hit
---     at 0.96, moved that hit to 1.491 s after the proc (12379.054; 1.489 in the 2026-11-09 09:59
---     log), with Flurry 1.385 (12108.084, Stormstrike +0.826). The same 0.534 more (SwingFor).
+-- A cast of yours in the swing's frame or between it and its hit delays the hit by ~0.534 s,
+-- however late the cast came: 0.995 s after the swing (Flurry 0.887), a Windfury swing's 1.49 s
+-- after the proc (Flurry 1.385). Every cast counts (anyCasts: Stormstrike, Earth Shock, Totemic
+-- Recall), up to just before the swing's normal hit. The window runs from Flurry's value to one
+-- ~0.065 s step past 0.994 (the delays come in such steps, see SWING_BY_FORM), as Flurry can't be
+-- told from the swing time (an attack speed buff shortens it, not the delay). The author's solo
+-- logs of 2026-11-08 to 2026-11-10, the 13:50 one with the game's file beside it.
 local SWING_AFTER_CAST = {extra = 0.534, before = 0.132, after = 0.066}
 local SWING_CAST_FRAME = 0.002 -- events of one frame share one GetTime() (as SAME_FRAME below)
 local SWING_CAST_AFTER = 0.45  -- seen up to 0.439; the swing's own hit comes at 0.46
@@ -1821,12 +1709,9 @@ local function CastWithSwing(sw, now, within, from)
     end
 end
 
--- (1.26.3) Windfury: once a proc of this swing is spotted (SwingProc, below with the Combat Log's
--- lines), the swing's own hit comes ~0.96 s after the proc, not in its normal window:
--- 0.958, 0.959, 0.963 s in the 2026-11-09 09:59 log (560324.482, 560419.562, 560467.586).
--- (1.28.0) In the 2026-11-09 14:54 group log, measured from the proc's lines: 0.956-0.961 s (12) and,
--- with Flurry (0.05 s sooner, as for a normal swing), 0.904-0.910 s (4); two others at 0.985 and
--- 1.068. So 0.89-1.01: both clusters, not the 1.068 (was -0.06/+0.07, 0.90-1.03)
+-- Windfury: once a proc of this swing is spotted (SwingProc, below with the Combat Log's lines),
+-- the swing's own hit comes ~0.96 s after the proc, not in its normal window: 0.956-0.963 s, with
+-- Flurry 0.904-0.910 (the author's 2026-11-09 logs, solo and in a group). So 0.89-1.01.
 local SWING_AFTER_PROC = {expected = 0.96, before = 0.07, after = 0.05}
 -- (1.28.14) with the swing's own delay learned (sw.quick true or false, see SWING_QUICK) the cast
 -- and Windfury windows are centered on its value and as narrow as their late side; not known, they
@@ -1837,38 +1722,28 @@ function SWING_QUICK.ProcExpected(sw) return sw.quick and SWING_QUICK.proc or SW
 function SWING_QUICK.ProcBefore(sw) return sw.quick == nil and SWING_AFTER_PROC.before or SWING_AFTER_PROC.after end
 local SwingProc -- function(sw, now): the proc's moment or nil (set in the Combat Log section)
 
--- (1.31.10) Where Windfury Totem's extra swing hits, now that the weapon enchant procs with it. The
--- author's 2026-11-13 03:27 log (solo, enchant and totem, the game's file beside it): of 8 pairs
--- that hit, 1.31.9 showed 2. One rule fits every pair measured on two weapons: the extra swing
--- hits where the first swing's would if a cast had delayed it (its delay x 2.15: 0.995 for 0.461,
--- 0.887 for 0.415, SWING_AFTER_CAST), plus the extra swing's own delay; with an enchant proc on the
--- first swing, from 0.50 s after the proc, as the first swing's own hit is (SwingFor). From the
--- learned delays (SWING_QUICK.Anims): 3.60 s weapon 0.464, its Flurry swings (2.77 s) 0.355.
---   plain:             0.464 x 2.15 + 0.464 = 1.461     seen 1.459 (156662.889)
---   enchant proc:      0.50 + 1.461 = 1.961             seen 1.953, 1.954 (156659.256, 156704.613)
---   Flurry, proc:      0.50 + 0.355 x 3.15 = 1.619      seen 1.612, 1.613 (156688.722, 156806.762)
---   first 3.60, extra 2.77 (Flurry from a crit in the pair's frame), Stormstrike there:
---                      0.464 x 2.15 + 0.355 = 1.353     seen 1.351 (156685.888)
---   2026-11-11 12:46 log, old weapon, Flurry 0.415: 1.307, seen 1.303-1.305
--- Not fitting, left out: 1.842 after a proc of one enchant attack (156735.656). The first swing's
--- delay is the one its hit showed when it has several (a cast-delayed one: any of them). A cast
--- from 0.53 s before the extra's hit delays it by its own delay x 1.15 (0.534 at 0.464: 12:53 log,
--- 17989.289, +0.527). Without learned delays, the 1.30.5 windows, moved by the proc too.
+-- Where Windfury Totem's extra swing hits when the weapon enchant procs with it. One rule fits
+-- every pair measured on two weapons: the extra swing hits where the first swing's would if a cast
+-- had delayed it (its delay x 2.15: 0.995 for 0.461, 0.887 for 0.415, SWING_AFTER_CAST), plus the
+-- extra swing's own delay; with an enchant proc on the first swing, from 0.50 s after the proc, as
+-- the first swing's own hit is (SwingFor). From the learned delays (SWING_QUICK.Anims), e.g. a
+-- 3.60 s weapon at 0.464: plain 1.461 (seen 1.459), after an enchant proc 1.961 (seen 1.953,
+-- 1.954), Flurry after a proc 0.50 + 0.355 x 3.15 = 1.619 (seen 1.612, 1.613); the author's
+-- 2026-11-13 03:27 log, solo, the game's file beside it. The first swing's delay is the one its
+-- hit showed when it has several (a cast-delayed one: any of them). A cast from 0.53 s before the
+-- extra's hit delays it by its own delay x 1.15. Without learned delays, the fixed windows of
+-- SWING_QUICK.EXTRA, moved by the proc too.
 -- Returns "now" or "late" when the hit at d (after the extra swing) fits, false when not.
 SWING_QUICK.CAST_RATIO = 1.15 -- a cast's added wait over the swing's delay (0.534 / 0.464, 0.472 / 0.415)
 function SWING_QUICK.CastAdd(d)
     return d >= 0.6 and d * (SWING_QUICK.CAST_LONG_RATIO - 1) or d * SWING_QUICK.CAST_RATIO
 end
--- (1.31.11) The author's 2026-11-13 08:08 log (solo, the game's file): 6 more kinds of pair.
---   Flurry started between the two swings, by a crit of the first swing, of an enchant attack or of
---   the extra itself: the extra hits on Flurry's delay, while its PLAYER_SWING still reads the slow
---   swing time (1.180, 1.677, 1.195, 1.694 for 0.403 x 2.15 + 0.309 = 1.175, + 0.50 = 1.675; with
---   Stormstrike 1.549; 03:27's 1.842 = 0.50 + 0.464 x 2.15 + 0.355 + 0.013). Flurry comes from a
---   crit and each of these had one of yours on that mob, so after one (FFT.critAt, or this hit's
---   own) the delays of a swing time seen in the last minute at 0.65-0.95 of the extra's are tried too.
---   A first swing delayed by a proc not seen (Stormstrike's Windfury whose one attack missed: no line
---   at the proc, its SPELL_MISSED 0.23 s later): the extra went from the first swing's own hit,
---   +0.866 (173709.412: 0.911 -> 1.773). So for a first swing whose hit came late, that moment too.
+-- Flurry started between the two swings (by a crit of yours on that mob: FFT.critAt, or this
+-- hit's own): the extra hits on Flurry's delay while its PLAYER_SWING still reads the slow swing
+-- time (1.180 = 0.403 x 2.15 + 0.309), so the delays of a swing time seen in the last minute at
+-- 0.65-0.95 of the extra's are tried too. A first swing whose hit came late (a proc not seen:
+-- Stormstrike's Windfury whose one attack missed) moves the extra too, so that moment as well.
+-- The author's 2026-11-13 08:08 log, solo, the game's file beside it.
 function SWING_QUICK.FlurryDelays(x)
     local s, now, out = tonumber(x.ownSpeed), GetTime(), {}
     if not s then return out end
@@ -1956,15 +1831,13 @@ function SWING_QUICK.ExtraFit(x, now, d, slack, hit)
     return false
 end
 
--- (1.28.0) A cast of yours before the swing's hit opens its late window too, and the swing waits
--- for both: a hit in the late window is the swing's (the cast delayed it), and then a hit in its
--- normal window goes on to the other checks; with none late, the normal one is the swing's. Most
--- casts delay the hit (SWING_AFTER_CAST), but not every one: Fire Nova 0.364 s after a swing in the
--- 2026-11-07 16:45 dungeon log (412024.085) left it at 0.461 s. Closing the normal window at the
--- cast dropped that swing; leaving it open alone let others' hits at 0.4-0.5 s take delayed swings
--- (simulator, 5 others: 18). Returns the swing, the hit's delay, and whether it's the late window.
--- missed (optional, 1.28.14): is the hit asked about a miss; a swing whose own line says otherwise
--- isn't looked at (SWING_QUICK.Missed)
+-- A cast of yours before the swing's hit opens its late window too, and the swing waits for both:
+-- a hit in the late window is the swing's (the cast delayed it), and then a hit in its normal
+-- window goes on to the other checks; with none late, the normal one is the swing's. Not every
+-- cast delays the hit (Fire Nova 0.364 s after a swing left it at 0.461 s), so the normal window
+-- stays open. Returns the swing, the hit's delay, and whether it's the late window.
+-- missed (optional): is the hit asked about a miss; a swing whose own line says otherwise isn't
+-- looked at (SWING_QUICK.Missed)
 local function SwingFor(now, plate, meleeOnly, missed, hit)
     local slack = FrameSlack()
     for _, sw in ipairs(swings) do
@@ -1986,13 +1859,10 @@ local function SwingFor(now, plate, meleeOnly, missed, hit)
             -- the swing, not from its lines (see ExtraAttackLine)
             local fromSwing = sw.hitsFromSwing and not sw.hitsFromLines
             local late = (fromSwing and 0 or (procAt - sw.t)) + SWING_QUICK.ProcExpected(sw)
-            -- (1.28.13) a cast of yours before that hit delays it again, as it does a plain swing's
-            -- (1.28.14) only one from when that wait starts, 0.46 s before the hit (0.50 s after the
-            -- proc): the two seen came 0.808 and 0.826 s after the proc. In the 2026-11-10 15:25
-            -- dungeon log a Stormstrike 0.19 s after the proc (17824.851) left the hit at 0.959, and
-            -- a hunter's shot 1.41 s after the proc was shown for it.
-            -- (1.29.0) with learned delays: 0.50 s plus one of them after the proc, or 0.755 plus
-            -- the long one (SWING_QUICK.SLOT_LONG)
+            -- a cast of yours before that hit delays it again, as it does a plain swing's: only one
+            -- from when that wait starts, 0.46 s before the hit (0.50 s after the proc; the two seen
+            -- came 0.808 and 0.826 s after it). With learned delays: 0.50 s plus one of them after
+            -- the proc, or 0.755 plus the long one (SWING_QUICK.SLOT_LONG)
             local alt
             if sw.anims then
                 local base = fromSwing and 0 or (procAt - sw.t)
@@ -2056,14 +1926,11 @@ local function SwingFor(now, plate, meleeOnly, missed, hit)
             local late = sw.own + SWING_QUICK.CastExtra(sw)
             local lateLong = cast and sw.lateCenters
                 and SWING_QUICK.Near(sw.lateCenters, d, SWING_QUICK.ANIM_TOL + slack)
-            -- (1.31.42) a swing time learned here: a late hit only at one of its own late moments
-            -- (SWING_QUICK.LateInWindow). The 2026-11-30 18:09 log replayed: with the wide window
-            -- open beside them, strangers' hits 0.88 and 1.01 s after a 1.90 / 2.53 s swing were
-            -- taken (767433.606, 767438.124); every cast-delayed hit of the author's there and in
-            -- the 17:43 log came within 0.006 s of its delay x 2.15. In a raid only: in a party
-            -- and alone the wide window still finds swings the rules don't time (the 2026-11-13
-            -- 10:28 dungeon log, 182207.858, +1.024 after a Stormstrike; the 08:08 solo log,
-            -- 173710.323, a Windfury proc not seen), and few strangers' hits come there
+            -- a swing time learned here: in a raid a late hit only at one of its own late moments
+            -- (SWING_QUICK.LateInWindow): the wide window beside them took strangers' hits, while
+            -- every cast-delayed hit of the author's came within 0.006 s of its delay x 2.15 (the
+            -- 2026-11-30 battleground logs). In a party and alone the wide window still finds swings
+            -- the rules don't time, and few strangers' hits come there
             local wide = not (sw.only or (sw.learnedHere and sw.lateCenters and IsInRaid()))
             if cast and (sw.waitLate or not sw.cands) and (lateLong or wide and d >= late - SWING_QUICK.CastBefore(sw) - slack
                 and d <= late + SWING_AFTER_CAST.after + slack) then
@@ -2198,12 +2065,8 @@ local function ProcSwingFor(plate, school, now, hit)
     end
 end
 
--- Tried and dropped (1.21.0 work, 2026-11-07): your totem's attack rhythm. Searing Totem attacked
--- every 2.42-2.46 s (16:45 log), and a chain of Fire hits on that beat looked like a way to find
--- its hits with no Combat Log: in the simulator a 5-man went from 68% to 90% shown. But in the
--- real log others' Fire hits kept the same 2.44 s beat as often as the author's (52 pairs vs 46: another
--- shaman's totem), and the rule took 26 of theirs to 16 of his. Two identical totems can't be told
--- apart by their beat.
+-- Not by your totem's attack rhythm: another shaman's totem keeps the same beat, and two
+-- identical totems can't be told apart by it (tried and dropped).
 
 -- Called for each hit a Combat Log line of yours stood for (not one taken while something was
 -- in the air). line.periodic: the line's color is a periodic damage event's.
@@ -2390,7 +2253,7 @@ local function MatchRest(plate, hit, now)
 end
 
 ------------------------------------------------------------------------
--- Combat Log mode (1.15.0): the game's own Combat Log says when you acted
+-- Combat Log mode: the game's own Combat Log says when you acted
 ------------------------------------------------------------------------
 -- From Blizzard's Forever code (wow-ui-source forever 1.60.1.70790): Blizzard_CombatLogProcessor
 -- turns every combat event that passes the Combat Log's current filter into
@@ -2398,23 +2261,17 @@ end
 -- (CombatLogSecureDocumentation), and the line's color comes from the filter's settings
 -- (GenerateMessage: by source unit, or by event with lineColorPriority 3). The filters are
 -- Blizzard_CombatLog's saved variable Blizzard_CombatLog_Filters, which addons can read.
--- Seen in game (1.14.5 probe log, 2026-11-06 17:10, in a group, Combat Log window hidden):
---   - C_CombatLog.SetFilteredEventsEnabled(true) from the addon turned the messages on
---   - with a filter of only your and your pet's/guardians' actions, a message came for each of
---     your casts, DoT ticks, Searing Totem's attacks and heals, and none for the hunter's hits
---   - a spell's, tick's or totem's message comes in the same moment as its UNIT_COMBAT hit
---     (at most 0.039s apart); a swing's comes with PLAYER_SWING, 0.46s before its hit
---   - it showed the old matching wrong twice: a hunter's Nature ticks taken as "Earth Shock
---     ticks", and a hunter's hit taken as a Lightning Bolt (no Combat Log message at either)
+-- Seen in game (2026-11-06, in a group): with a filter of only your and your pet's actions a line
+-- came for each of your casts, ticks, totem attacks and heals, none for others', within 0.039 s
+-- of its hit; a swing's comes with PLAYER_SWING, 0.46 s before its hit.
 -- So: a hit is yours when one of your Combat Log messages came with it. Swings keep using
 -- PLAYER_SWING. One message stands for one hit. Which mob it was can't be told: if two hits
 -- land in the very same moment and only one is yours, either may be shown.
 local CLOG_WINDOW = 0.06 -- a message and its hit: the same moment, or up to 0.039s apart (seen)
--- (1.19.0) A line never comes after its hit: in every log so far a matched line came in its hit's
--- frame (40 of 42) or before it (2: -0.007 s, -0.058 s), none after. Taking lines from after a hit
--- let someone else's hit 1-3 frames before yours take your line: in the raid simulator (sim/,
--- 39 others) that was 135 of 151 wrong numbers; with this rule, shown 52% -> 77%, wrong 48% -> 23%.
--- If a line ever does come after its hit, that hit is dropped (precision over recall).
+-- A line never comes after its hit: in every log a matched line came in its hit's frame or before
+-- it. Taking lines from after a hit let someone else's hit a frame or more before yours take your
+-- line (most of the simulator's wrong numbers). If a line ever does come after its hit, that hit
+-- is dropped (precision over recall).
 local LINE_AFTER_HIT = 0.001 -- the same frame (one GetTime) counts as with the hit
 local clogMsgs = {}      -- {t, kind = "damage" | "swing" | "other" | "any", used}
 -- 1.15.2: a projectile's line comes when the game decides the hit, its number when it lands:
@@ -2459,11 +2316,9 @@ local function EventKind(event)
 end
 
 -- Can a line of this kind stand for this hit? A miss line only for a miss, a damage line only
--- for a hit that did damage (1.15.3; "any" when the filter's colors can't tell the kinds).
--- (1.30.8) Never a glancing hit: only white swings glance. The game's file of the author's
--- 2026-11-11 dungeon run: 0 of 12,167 spell, DoT and ranged damage events glancing, 462 of 4,275
--- swings. There a groupmate's glancing swing took a Windfury line in its frame (40135.248) or in a
--- Windfury slot (40559.032), and the author's second Windfury attack was dropped each time.
+-- for a hit that did damage ("any" when the filter's colors can't tell the kinds). Never a
+-- glancing hit: only white swings glance (the game's file of the author's 2026-11-11 dungeon run:
+-- 0 of 12,167 spell, DoT and ranged damage events, 462 of 4,275 swings).
 local function KindFits(kind, hit)
     if kind == "any" then return true end
     if hit.miss then return kind == "miss" end
@@ -2703,23 +2558,17 @@ end
 local ORDER_OLDEST = (Enum and Enum.CombatLogMessageOrder and Enum.CombatLogMessageOrder.Oldest) or 1
 local lastReplay = 0
 
--- (1.31.13) What is a Combat Log line's text to an addon? COMBAT_LOG_MESSAGE's message is "a
--- preformatted combat log message protected by a |K string wrapper"
--- (CombatLogSecureDocumentation.lua). The author's 2026-11-14 and 2026-11-30 logs: a plain string,
--- not a secret value, 6 to 9 characters, `|Ky1018|k`, a token the game fills in when it draws it,
--- and a font string's SetText took it (one never shown). So a line's text can't be read. Still
--- logged, in case the game changes it: the first 5 lines of a recording and the first 2 of every
--- fight after.
--- (1.31.14) The other probe is answered and gone: groupmates' casts do reach an addon in a dungeon
--- (UNIT_SPELLCAST_SUCCEEDED for party1-4), but only spells with a cast time, and with the spell
--- hidden. In the 20:11 log 125 came in 23.7 minutes: a priest's heals, a hunter's Aimed Shot, a
--- rogue's dynamite and poisons; no instant of the rogue's or the warrior's, so nothing that tells a
--- groupmate's melee hit from yours.
--- (1.31.58) Tried and shelved, the author's call: a line drawn for its amount. The token draws
--- as the line's sentence, and with a font file whose only glyphs that draw are the digits it
--- shows as the sentence's numbers alone. But a number that is only drawn can't be shortened,
--- summed with others or styled by its size, which the addon's numbers need. Nothing reads an
--- amount from a drawn text's width, here or later: that would be reading what the game hides.
+-- What is a Combat Log line's text to an addon? COMBAT_LOG_MESSAGE's message is "a preformatted
+-- combat log message protected by a |K string wrapper" (CombatLogSecureDocumentation.lua). In the
+-- author's logs: a plain string, not a secret value, 6 to 9 characters (`|Ky1018|k`), a token the
+-- game fills in when it draws it. So a line's text can't be read. Still logged, in case the game
+-- changes it: the first 5 lines of a recording and the first 2 of every fight after.
+-- Groupmates' casts do reach an addon in a dungeon (UNIT_SPELLCAST_SUCCEEDED for party1-4), but
+-- only spells with a cast time, and with the spell hidden: nothing that tells a groupmate's melee
+-- hit from yours.
+-- Nothing reads an amount from a drawn line, its width or its glyphs: that would be reading what
+-- the game hides (tried and shelved, the author's call: a number that is only drawn can't be
+-- shortened, summed or styled).
 FFT.Probe = {}
 function FFT.Probe.Line(text)
     local probe = FFT.probe
@@ -3047,11 +2896,10 @@ local function IsMinionSchool(school)
     return false
 end
 
--- (1.20.0) A cast line of yours with no cast of yours in its frame: your totem's or pet's attack,
--- seen without its nameplate (in dungeons there is none, so its late hits were dropped: 4 of 4
--- in the 2026-11-07 16:31 log, 0.07-0.18 s after their damage lines). Cast line to damage line was
--- 0-0.53 s there, damage line to hit 0-0.18 s; cast to hit up to 1.11 s before (1.15.1 log).
--- One such line stands for one late hit. Returns the line, or nil.
+-- A cast line of yours with no cast of yours in its frame: your totem's or pet's attack, seen
+-- without its nameplate (in dungeons there is none). Cast line to damage line 0-0.53 s, damage line
+-- to hit 0-0.18 s (the author's 2026-11-07 dungeon log). One such line stands for one late hit.
+-- Returns the line, or nil.
 local function MinionCastLine(now)
     for _, m in ipairs(clogMsgs) do
         local dt = now - m.t
@@ -3097,15 +2945,12 @@ local function InTheAir(school, now, plate)
 end
 
 -- A hit of yours was matched: what it was the hit of is no longer on its way
--- (1.31.13) In the cast's own moment only a hit that can be the cast's: not one of another school
--- than the spell was learned to hit as. The author's 2026-11-13 10:28 dungeon log, 183317.268: an
--- instant Lightning Bolt cast in the frame of a Flame Shock tick; the tick's hit marked the bolt
--- landed, so the bolt's own Nature hit (183317.464, its line 0.047 s before) found nothing in the
--- air and was dropped.
--- (1.31.31) momentOnly: the hit came in the frame of your pet's or totem's own attack of its
--- school, so it says nothing about a spell of yours cast earlier. A hunter's 2026-11-20 16:48
--- log: the pet's Claw (its cast, line and hit in one frame, 17817.796) marked Summon Hawk, cast
--- 0.79 s before, as landed; the hawk's own hit came 0.24 s later (17818.039).
+-- In the cast's own moment only a hit that can be the cast's, not one of another school than the
+-- spell was learned to hit as (a Flame Shock tick in an instant Lightning Bolt's frame marked the
+-- bolt landed, and its own hit was dropped: the author's 2026-11-13 10:28 dungeon log).
+-- momentOnly: the hit came in the frame of your pet's or totem's own attack of its school, so it
+-- says nothing of a spell cast earlier (a hunter's 2026-11-20 log: the pet's Claw marked Summon
+-- Hawk landed).
 local function MarkLanded(school, now, momentOnly)
     for _, c in ipairs(ownCasts) do
         if not c.landed and math.abs(now - c.t) <= SAME_MOMENT then
@@ -3129,15 +2974,11 @@ end
 -- an earlier one while something of yours of its school is in the air (the oldest, as lines come
 -- in the order of their hits). Returns the line, and what was in the air if that was needed.
 -- (in its moment, a line whose color has stood for this hit's school goes first)
--- (1.28.14) A line from an earlier frame counts only while something of yours of the hit's school
--- is in the air, as the older lines below do. The author's 2026-11-10 15:25 dungeon log, with the
--- game's own combat log file saying whose each hit was: of 262 hits shown by a line, 249 had it in
--- their own frame (246 the author's, the other 3 hits in one frame with one of theirs) and 13 had
--- it 0.007-0.059 s before: 6 Searing Totem's (its attack was in the air) and 7 someone else's,
--- most of them taking a Windfury proc's lines, which wait 0.23 s for their own hits (17824.661:
--- two lines, a tank's damage shield 0.010 s and the tank's swing 0.037 s later shown, both Windfury hits
--- then dropped).
--- shieldOnly (1.31.23): only a damage shield's line (FFT.SchoolPossible)
+-- A line from an earlier frame counts only while something of yours of the hit's school is in the
+-- air: in the author's 2026-11-10 15:25 dungeon log (the game's file beside it) 249 of 262 hits
+-- shown by a line had it in their own frame, and of the 13 with an older one 7 were strangers',
+-- most taking a Windfury proc's lines, which wait 0.23 s for their own hits.
+-- shieldOnly: only a damage shield's line (FFT.SchoolPossible)
 local function ClogFind(now, hit, plate, shieldOnly)
     SetAsideSwingMessages()
     local school = (not hit.miss) and hit.school or nil
@@ -3280,14 +3121,10 @@ end
 
 -- Has something of yours hit with this school just now? Your spell in flight or its cast,
 -- your DoT on this mob, your totem's attack. Schools as learned before (spellSchools, minionSchools).
--- (1.31.16) Narrowed, now that every spell's school is learned (FFT.SchoolFromLine): a cast counts
--- at the mob it was cast at, in its own moment or while still on its way, and a spell on the mob
--- only once it was seen to tick (a learned beat). Before, any cast of the school in the last 2.5 s
--- counted, landed or not and on any mob, and any spell cast on the mob in the last 40 s: with
--- Stormstrike learned as physical that put every stranger's physical hit first. Replayed against
--- the game's file of the author's 2026-11-13 20:11 dungeon log: a rogue's physical hit took the
--- line of a Lightning Bolt in its cast's frame (217689.774) and a hunter's that of a Flame Shock
--- tick (217344.560), the author's own hits then dropped.
+-- A cast counts at the mob it was cast at, in its own moment or while still on its way, and a
+-- spell on the mob only once it was seen to tick (a learned beat). Any cast of the school on any
+-- mob put every stranger's hit of it first (the author's 2026-11-13 20:11 dungeon log, the game's
+-- file beside it: a rogue's hit took a Lightning Bolt's line, a hunter's a Flame Shock tick's).
 local function RecentSchool(plate, school, now)
     if not school then return false end
     for _, c in ipairs(ownCasts) do
@@ -3305,20 +3142,15 @@ local function RecentSchool(plate, school, now)
     return false
 end
 
--- Hits are decided together in batches: all that come within CLOG_WINDOW of the first one
--- (1.15.4; before, each frame on its own). When there are more hits than your lines, a hit whose
--- school matches something of yours goes first: in the 1.14.5 probe log (17:10, 334225.859) your
--- totem's Fire hit and the hunter's Nature hit came in one frame with one line of yours; in the
--- 1.15.3 log (19:10, 341434.343) a hunter's Physical hit took your Lightning Bolt's line one frame
--- (7ms) before the bolt's own Nature hit came, which then had none.
--- Each batch is decided once, CLOG_WINDOW after its first hit (1.23.3: no second look, see ClogDecide).
+-- Hits are decided together in batches: all that come within CLOG_WINDOW of the first one. When
+-- there are more hits than your lines, a hit whose school matches something of yours goes first
+-- (a totem's Fire hit and a hunter's Nature hit in one frame with one line of yours). Each batch
+-- is decided once, CLOG_WINDOW after its first hit (no second look, see ClogDecide).
 local clogPending = {}
 
--- (1.31.16) A spell's miss line in its cast's own frame: an instant spell that missed. Its cast is
--- over (misses that aren't shown never said so, and the spell counted as on its way for 2.5 s).
--- (1.31.20) Not while a hit on the cast's mob from that frame waits to be decided: the cast
--- landed, and the miss line is something else's. The 2026-11-14 08:47 log, 5178.577: Stormstrike
--- hit, and the miss in its frame was Windfury Totem's attack ("your Stormstrike missed" logged).
+-- A spell's miss line in its cast's own frame: an instant spell that missed, so its cast is over.
+-- Not while a hit on the cast's mob from that frame waits to be decided: the cast landed, and the
+-- miss line is something else's (Windfury Totem's attack, the author's 2026-11-14 08:47 log).
 function FFT.MissLine(t)
     C_Timer.After(0, function()
         for _, c in ipairs(ownCasts) do
@@ -3363,11 +3195,10 @@ local function ShowClogHit(p, why, who)
     if p.hit.crit then FFT:CritSound() end
 end
 
--- (1.31.11) A killing blow brings the numbers of your swings still on their way at once: the author's
--- 2026-11-13 08:08 log (solo, the game's file), 5 physical hits 0.101-0.114 s after your kill line
--- (PARTY_KILL), each where a swing of yours at that mob had no hit yet (173598.076, 173644.218 x2,
--- 174089.713, 174165.566; dropped by 1.31.10). So such a hit, 0.08-0.13 s after a kill line, is
--- the oldest of those swings'. Outside a group only: there others' swings end the same way.
+-- A killing blow brings the numbers of your swings still on their way at once (5 of 5 physical
+-- hits 0.101-0.114 s after your kill line, the author's 2026-11-13 08:08 log, the game's file). So
+-- such a hit, 0.08-0.13 s after a kill line, is the oldest of those swings'. Outside a group only:
+-- there others' swings end the same way.
 function SWING_QUICK.AfterKill(p)
     if IsInGroup() or p.hit.school ~= 1 then return nil end
     local kill
@@ -3384,30 +3215,15 @@ function SWING_QUICK.AfterKill(p)
     end
 end
 
--- (1.31.15) Windfury's hit that comes with its line: Windfury Totem's own, mostly. Beside its extra swing (SWING_QUICK.MarkExtra) the totem,
--- from rank 2, also strikes as a spell: SPELL_DAMAGE "Windfury Totem" (10608, physical) with no
--- SPELL_EXTRA_ATTACKS, 0.02-0.05 s after the swing's row or a Stormstrike's in the game's file.
--- The author's 2026-11-13 20:11 dungeon log (rank 2, the game's file beside it): 27 of them; to the
--- addon a "damage" line and a physical hit at the swing's mob in one frame, 0.017-0.050 s after
--- PLAYER_SWING (217719.310, 217840.394) or after a Stormstrike whose own hit came in its cast's
--- frame (217761.552). Shown as any hit with its line, and from now told as "Windfury!".
--- The weapon enchant's attack looks the same when it kills: its number then comes with its line
--- instead of 0.22 s later (the 2026-11-11 18:49 dungeon log, no totem there: swing 39620.065, kill
--- and damage lines and a physical crit at 39620.108, SPELL_DAMAGE "Windfury Weapon" in the game's
--- file). A Windfury proc either way, and one that had no alert before, its slot staying empty.
--- Not a tick's line (a physical DoT of yours ticks at any moment). Not a miss: Windfury's attacks
--- that miss tell nothing either, and a miss line there can be another
--- proc's (the same log: a triggered spell's SPELL_MISSED 0.02-0.03 s after its swing). Not while a
--- cast of yours that you sent could still be this hit's own (an instant whose hit comes a frame
--- late). Shamans only, as the extra swing: other classes' on-hit effects aren't measured.
--- (1.31.20) From the swing's or the cast's own frame, up to 0.15 s after it (was 0.010-0.070 s, as
--- it came in that dungeon log). The author's 2026-11-14 08:47 log (solo, the game's file beside it):
--- 6 SPELL_DAMAGE / SPELL_MISSED "Windfury Totem", every one in the very frame of the swing or the
--- Stormstrike that set it off (5150.771, 5181.599, 5190.267, 5214.912; once 0.111 s after a
--- Stormstrike, 5118.818, with the weapon enchant's lines), so none of the 5 that landed was told:
--- 12 procs in 2.3 minutes, 4 of them the totem and the enchant together, and 5 "Windfury!", never
--- "x2". In a cast's frame the cast's own hit comes first (the cast not landed yet: not this one);
--- the next physical hit there with a line is Windfury's.
+-- Windfury's hit that comes with its line: Windfury Totem's own, mostly. From rank 2 the totem
+-- also strikes as a spell, SPELL_DAMAGE "Windfury Totem" (10608, physical) with no
+-- SPELL_EXTRA_ATTACKS: to the addon a "damage" line and a physical hit at the swing's mob in the
+-- frame of the swing or of a Stormstrike that landed, or up to 0.15 s after it. In a cast's frame
+-- the cast's own hit comes first; the next physical hit there with a line is Windfury's. The
+-- weapon enchant's attack looks the same when it kills (its number then comes with its line, not
+-- 0.22 s later). Told as "Windfury!". Not a tick's line, not a miss (a triggered spell's miss
+-- comes there too), not while a cast you sent could still be this hit's own; shamans only. The
+-- author's logs of 2026-11-11 to 2026-11-14, the game's files beside them.
 SWING_QUICK.TOTEM_HIT = {to = 0.15}
 function SWING_QUICK.TotemHit(p, m)
     local hit, W = p.hit, SWING_QUICK.TOTEM_HIT
@@ -3510,20 +3326,14 @@ function FFT.UnlearnedFlight(p)
     return line, cast
 end
 
--- (1.31.31) A physical spell whose hit comes long after its cast. A physical hit takes a line of
--- its own frame only (a line from before needs something of yours of another school on its way:
--- physical hits are the most common, and any stranger's would take it). A hunter's 2026-11-20
--- 16:48 log (alone): Summon Hawk, cast at the mob and learned physical, brings one spell-damage
--- line 0.95-1.03 s after the cast and its hit in that line's frame once (17832.805, shown) and
--- 0.024 / 0.075 / 0.103 s after it three times (17840.659, 17809.317, 17818.039: all dropped).
--- So, outside a group as above: a physical hit takes the one unused damage line of yours (not a
--- tick's) from up to 0.15 s before it, while a spell you sent at that mob, learned to hit as
--- physical, hasn't landed, and the line came after that cast's own moment (a line in the cast's
--- moment is an instant hit's or a proc's, whose hits come otherwise).
--- A shot (Auto Shot: a ranged PLAYER_SWING, its repeats come with no UNIT_SPELLCAST_SENT) counts
--- as such a spell: in that log its line came 0.63-0.73 s after the shot, with its hit 12 times,
--- and 0.015 / 0.029 / 0.066 s before it three times (17844.896, shown as the pet's swing;
--- 17805.982, a stranger's nature hit in the line's frame shown instead; 17837.825, dropped).
+-- A physical spell whose hit comes long after its cast. A physical hit takes a line of its own
+-- frame only (any stranger's physical hit would take an older one). But outside a group it takes
+-- the one unused damage line of yours (not a tick's) from up to 0.15 s before it, while a spell
+-- you sent at that mob, learned to hit as physical, hasn't landed and the line came after that
+-- cast's own moment (a line in the cast's moment is an instant hit's or a proc's). A shot (Auto
+-- Shot: a ranged PLAYER_SWING, no UNIT_SPELLCAST_SENT) counts as such a spell. A hunter's
+-- 2026-11-20 16:48 log, alone: Summon Hawk's hit and an Auto Shot's came up to 0.103 s after
+-- their line.
 -- Returns the line and the cast or shot (the oldest such), or nil.
 SWING_QUICK.PHYS_LINE_BEFORE = 0.15
 function FFT.PhysicalFlight(p)
@@ -3559,13 +3369,10 @@ function FFT.PhysicalFlight(p)
     return line, cast
 end
 
--- (1.31.23) A hit of a school you aren't known to deal takes no line of yours. The author's
--- 2026-11-14 11:55 log (solo, the game's file beside it; a paladin fighting the same mobs):
--- 16554.234, the paladin's Holy Strike crit on one mob in the very frame of the author's two
--- Windfury lines for another: shown as his, a holy number on a shaman, and one Windfury attack
--- left without its line. The dungeon logs have the same with a hunter's arcane and a priest's
--- shadow hits. A line's color says the kind of event, never the school, so any hit in a line's
--- frame could take it.
+-- A hit of a school you aren't known to deal takes no line of yours: a line's color says the kind
+-- of event, never the school, so any hit in a line's frame could take it (the author's 2026-11-14
+-- 11:55 log, the game's file beside it: a paladin's Holy Strike took a Windfury line; the dungeon
+-- logs, a hunter's arcane and a priest's shadow hits).
 -- Known: physical, and every school a spell of yours or an attack of your totems and pet was
 -- learned to hit as (spellSchools, minionSchools). Another school still counts while something of
 -- yours could be teaching it: a cast of yours with no school learned (in its own moment, or one
@@ -3610,13 +3417,10 @@ function FFT.SchoolPossible(p, school, m)
     return false
 end
 
--- (1.31.26) The same for a physical hit: it takes a line in its own frame only while something
--- physical of yours can be landing there. The author's 2026-11-14 14:18 dungeon log (5-man, the
--- game's file beside it): 26473.111, Magma Totem's four lines for four mobs and two physical hits
--- of a groupmate on the author's target in that frame: both shown, two of the totem's own fire
--- hits dropped (the target's hits choose first); 30189.539, a groupmate's bleed in the frame of
--- Lightning Bolt's line, shown as the bolt; 30462.418, a groupmate's swing alone with a totem's
--- line. 12 of the 25 strangers' hits shown by a line of that frame in that run were such.
+-- The same for a physical hit: it takes a line in its own frame only while something physical of
+-- yours can be landing there. In the author's 2026-11-14 14:18 dungeon log (the game's file beside
+-- it) 12 of the 25 strangers' hits shown by a line of their own frame took one with nothing
+-- physical of the author's going on (Magma Totem's lines, a Lightning Bolt's, a totem's).
 -- Something physical of yours: a cast of yours that hits as physical or has no school learned
 -- (in its own moment on any mob, as an area attack; up to 0.2 s after it at its mob, where
 -- Windfury's hit comes; or sent and still on its way there), a swing of yours (in its own frame
@@ -3668,23 +3472,14 @@ function FFT.PhysicalPossible(p, m)
     return ok and Plain(pet) == true
 end
 
--- (1.31.42) Windfury's lines and a crowd. A proc's lines come just after your swing or cast, and of
--- the hits in their frame at most one is yours: Windfury Totem's own (SWING_QUICK.TotemHit); the
--- weapon enchant's attacks land 0.21-0.23 and 0.47-0.50 s later. Each physical hit on that mob in
--- that frame took a line all the same. The author's 2026-11-30 logs (a 40-player battleground, the
--- game's combat log file beside them, 10-24 numbers a second on one mob):
---   765464.055 the enchant's two lines 0.040 s after the swing, three physical hits in that frame
---     (a warrior's Whirlwind): two shown as Windfury's, the proc's own attacks then had no line;
---   765497.585 and 765855.002 the totem's line, its own hit and a stranger's in the frame: the
---     stranger's shown both times.
--- What tells the totem's hit: within a frame it is the very next event after your damage line.
--- By the game's files of four logs (two of that day, the 2026-11-22 and 2026-11-14 dungeon runs)
--- 290 of 291 of the totem's hits came so, as 427 of 428 of the other physical hits with their
--- line in their frame (Stormstrike's); of 97 strangers' physical hits in a frame of your damage
--- lines 37 came before the lines and 28 after another hit. So a physical hit that would be
--- Windfury's with its line takes one only when the event before it, in its frame, was a damage
--- line of yours (FFT.lineJust, FFT:OnUnitCombat). The lines it leaves stay for the enchant's
--- attacks to come.
+-- A proc's lines come just after your swing or cast, and of the physical hits in their frame at
+-- most one is yours: Windfury Totem's own (SWING_QUICK.TotemHit); the enchant's attacks land 0.21
+-- and 0.47 s later. Within a frame your hit is the very next event after your damage line: 290 of
+-- 291 totem hits and 427 of 428 other physical hits with their line in their frame, while of 97
+-- strangers' there 37 came before the lines and 28 after another hit (the game's files of the
+-- author's 2026-11-30 battleground logs and two dungeon runs). So the hit that would be Windfury's
+-- with its line takes one only right after a damage line of yours (FFT.lineJust, hit.afterLine);
+-- the lines it leaves wait for the enchant's attacks.
 function SWING_QUICK.NotAfterLine(p, m)
     if p.hit.afterLine or not SWING_QUICK.TotemHit(p, m) then return false end
     if logging then Log("  not the event right after your damage line: no Windfury line for it") end
@@ -3777,13 +3572,9 @@ local function ClogDecide(p)
         if who == "pet" and not db.showPet then return Log("  drop %s (%s, but pets are off)", S(p.hit.text), why) end
         return ShowClogHit(p, why, who)
     end
-    -- (1.23.3) No second look 0.06 s later any more (it came with 1.15.4, when a line could still
-    -- come after its hit). Since 1.19.0 only lines from before or with the hit count
-    -- (LINE_AFTER_HIT), this first look is already CLOG_WINDOW after the hit, and a line is only
-    -- ever used up, never freed: the second look could find nothing the first didn't. Simulator
-    -- (sim/, 300 s, seeds 1-2, 0/5/10/39 others): the same hits shown and the same wrong ones in all
-    -- 8 runs, and with 39 others 76% fewer timers (12,258 -> 2,898). Heals keep theirs (Heals.lua
-    -- ByCombatLog): a heal's line may come just after the heal.
+    -- No second look: only lines from before or with the hit count (LINE_AFTER_HIT), this look is
+    -- already CLOG_WINDOW after the hit, and lines are only used up, never freed. Heals keep theirs
+    -- (Heals.lua ByCombatLog): a heal's line may come just after the heal.
     local ksw, kd = SWING_QUICK.AfterKill(p)
     if ksw then
         FFT.Recolor(p.hit, true)
@@ -3793,13 +3584,10 @@ local function ClogDecide(p)
     if logging then Log("  drop %s (no Combat Log line of yours with it)%s", S(p.hit.text), FFT.Which(p.hit)) end
 end
 
--- When hits outnumber your lines in a moment, they choose in this order (1.15.3):
+-- When hits outnumber your lines in a moment, they choose in this order:
 --   2 for each: its school fits a line's learned color school, or something of yours of its
---   school just now (RecentSchool); then 1 for a hit on your target.
--- In the 1.15.2 log (18:41, 670.836 and 731.942) a damage shield (Thorns, from a passing druid)
--- hit your target in the same frame as a hunter's Arcane / pet's Nature hit on another mob, with
--- one line of yours, and the first to arrive took it: the hunter's was shown, yours dropped.
--- (1.31.3) the order, as a field made once (a new function per batch before; and Lua's 200 locals)
+--   school just now (RecentSchool); then 1 for a hit on your target. (Without it the first to
+--   arrive took the line.) As a field made once (Lua's 200 locals).
 FFT.ClogOrder = function(a, b)
     if a.score ~= b.score then return a.score > b.score end
     return a.order < b.order
@@ -3876,15 +3664,11 @@ local function ResolveSwing(sw)
         if not best or Off(cand.d) < Off(best.d) then best = cand end
     end
     sw.used = true
-    -- (1.21.0) two hits about as close to where your swing's lands can't be told apart: neither is
-    -- shown. Simulator (sim/, 300 s, seeds 1-2): with the Combat Log, 5-man wrong 2.6% -> 1.5%,
-    -- 10 others 7.6% -> 5.5%, 39 others 24% -> 18%, and not one of your hits fewer shown.
-    -- (1.30.7) Unless the swing has an extra one (Windfury Totem, SWING_QUICK.MarkExtra) whose own
-    -- hit hasn't come: the pair's two numbers can come in one frame, and then both are yours and
-    -- no late one follows. The author's 2026-11-11 16:33 log, 31010.490: both swings in one frame,
-    -- two hits at 31010.950 (+0.460), nothing at +1.46, the mob theirs alone by the game's file;
-    -- as close, both were dropped. Seen once in 10 pairs. Only two hits of one frame, and not in a
-    -- raid, where two in a frame are more likely someone else's.
+    -- two hits about as close to where your swing's lands can't be told apart: neither is shown
+    -- (the simulator: fewer wrong numbers and none of yours fewer). Unless the swing has an extra
+    -- one (Windfury Totem, SWING_QUICK.MarkExtra) whose own hit hasn't come: the pair's two numbers
+    -- can come in one frame, and then both are yours (the author's 2026-11-11 16:33 log, once in 10
+    -- pairs). Only two hits of one frame, and not in a raid, where they are more likely another's.
     local twin
     if best then
         -- (1.31.11) or in the next frame, as close or not: the 2026-11-13 08:08 log, 173613.319, the
@@ -3959,47 +3743,32 @@ local function AddSwingCandidate(sw, plate, hit, now, d, late)
 end
 
 ------------------------------------------------------------------------
--- (1.26.3) Windfury's extra attacks. The author's 2026-11-09 09:59 log (solo, Windfury Weapon): a proc
--- brings "damage" lines of yours (the spell hit color) with no hit in their frame, in your swing's
--- frame or up to 0.23 s after it (with a Stormstrike there). Their physical hits on the swing's mob
--- come later, like a swing's: 0.228-0.232 s and 0.500-0.504 s after the lines (560324.482,
--- 560381.033, 560419.562, 560467.586). A Windfury attack that missed brought its "miss" line with
--- its MISS (560381.261), matched by the plain rule. The swing's own hit then comes ~0.96 s after
--- the proc (SWING_AFTER_PROC).
--- (1.28.0) The proc is spotted when its frame is over, not when its first attack lands: unused
--- damage lines in your swing's frame (or up to 0.45 s after it), or in your Stormstrike's frame,
--- beyond the lines your totem still owes. Then the swing's normal window is closed at once (in the
--- simulator with 5 others, others' hits in it took 18 delayed swings), each of the proc's lines
--- stands for one physical hit on that mob in one of the two measured slots, and the swing's own
--- hit is expected ~0.96 s after the proc. A totem attack brings one cast line and one damage line
--- 0-0.53 s later (NOTES.md), so a totem cast within 0.6 s before with no damage line since still
--- owes one; 1.26.3 refused every line after a totem cast instead, and lost real procs (the
--- simulator: Searing Totem attacks every ~2.4 s).
+-- Windfury's extra attacks. A proc brings "damage" lines of yours (the spell hit color) with no hit
+-- in their frame, in your swing's frame or up to 0.23 s after it (with a Stormstrike there). Their
+-- physical hits on the swing's mob come later, like a swing's, 0.23 and 0.50 s after the lines; a
+-- Windfury attack that missed brings its "miss" line with its MISS. The swing's own hit then
+-- comes ~0.96 s after the proc (SWING_AFTER_PROC). The author's 2026-11-09 09:59 log, solo.
+-- The proc is spotted when its frame is over, not when its first attack lands: unused damage
+-- lines in your swing's frame (or up to 0.45 s after it), or in your Stormstrike's frame, beyond
+-- the lines your totem still owes (a totem attack brings one cast line and one damage line 0-0.53 s
+-- later). Then the swing's normal window is closed at once (in the simulator with 5 others,
+-- others' hits in it took 18 delayed swings), and each of the proc's lines stands for one physical
+-- hit on that mob in one of the two slots below.
 ------------------------------------------------------------------------
--- seen 0.228-0.233 and 0.494-0.505 s after the lines solo; in a group (2026-11-09 14:54 log) 41 of 42
--- taken came at 0.23 or 0.50 s, one at 0.27 (the old slot's edge, likely someone else's): narrowed
--- from 0.19-0.27 / 0.46-0.54
+-- the slots: seen 0.228-0.233 and 0.494-0.505 s after the lines solo, and 41 of 42 taken at 0.23
+-- or 0.50 s in a group (the 2026-11-09 14:54 log)
 local EXTRA_SLOTS = {{0.20, 0.26}, {0.47, 0.53}}
 local PROC_AFTER_SWING = 0.45 -- seen up to 0.230 s after the swing
--- (1.28.11) A Stormstrike's proc lines come in its frame or ~0.10 s after it, as a swing's do:
--- +0.102, +0.110, +0.114 in the kept logs, +0.134 at 30 frames a second (12:55 log, 8776.974: two
--- lines at 8777.108, hits 0.200 and 0.500 s after them, both dropped: only the cast's own frame was
--- looked at). And as for a swing, the hits are timed from the lines (12:55; 14:54 log 578654.864:
--- 0.230, 0.513) or from the cast (2026-11-09 14:12 log 575583.916: lines +0.110, hits 0.234 and
--- 0.501 s after the cast).
+-- A Stormstrike's proc lines come in its frame or ~0.10 s after it, as a swing's do (+0.102 to
+-- +0.134 s in the kept logs), and as for a swing its hits are timed from the lines or from the cast
+-- (the author's 2026-11-09 and 2026-11-10 logs).
 local PROC_AFTER_CAST = 0.2
--- (1.28.12) A swing that starts just after a proc (a Stormstrike's) waits for it too: its hit comes
--- ~0.96 s after the proc, as a proc swing's own does, not 0.46 s after the swing. The author's
--- 2026-11-10 13:21 log (solo): Stormstrike with a Windfury line at 10564.144, swing at 10564.509
--- (+0.365), its hit at 10565.104 = proc +0.960 (swing +0.595: dropped). And the 2026-11-09 14:54 log:
--- proc 578602.160, swing +0.123, hit at proc +0.955. A swing 0.455 s after a line with no hit
--- (09:59 log, 560375.500) hit at its usual 0.461, so up to 0.40 s before the swing.
--- What Windfury is, from the game's own combat log file of that fight (/combatlog, matched to the
--- addon's log within 0.001 s): one or two SPELL_DAMAGE "Windfury Weapon" events (physical) at the
--- moment of the swing or Stormstrike that set them off (15 of 16; once 0.118 s after the swing),
--- with no cast and no extra-attack event of their own. A Windfury attack that misses brings a
--- SPELL_MISSED "Windfury Weapon" at the moment its number would show (13:50 log, 12108.316, 0.232 s
--- after the proc); a proc with one line and no miss was one attack (13:21 log, 10320.702).
+-- A swing that starts up to 0.40 s after a proc (a Stormstrike's) waits for it too: its hit comes
+-- ~0.96 s after the proc, as a proc swing's own does (the author's 2026-11-09 14:54 and 2026-11-10
+-- 13:21 logs; a swing 0.455 s after lines with no hit came at its usual 0.461). Windfury, by the
+-- game's file: one or two SPELL_DAMAGE "Windfury Weapon" (physical) at the moment of the swing or
+-- Stormstrike that set them off, no cast or extra-attack event of their own; an attack that misses
+-- brings SPELL_MISSED "Windfury Weapon" at the moment its number would show.
 local PROC_BEFORE_SWING = 0.40
 local TOTEM_LINE_AFTER = 0.6
 
@@ -4014,11 +3783,9 @@ end
 -- before (by nameplate, or as cast lines with no cast of yours) whose damage line hasn't come in
 -- another frame, up to now. Looked at again each time: a totem's line coming after the proc's
 -- frame frees that frame's lines.
--- (1.30.8) A damage line in the frame of a cast of yours is that cast's, never the totem's: in the
--- author's 2026-11-11 dungeon run Searing Totem attacked (cast line 40439.005), the author's Stormstrike's
--- line came at 40439.024 and the totem's at 40439.193. The Stormstrike's line seemed to pay the
--- totem's debt, so the totem's line was taken for a Windfury proc: a groupmate's Deep Wound got it
--- ("Windfury!" shown) and the totem's fire hit (40439.389) was dropped.
+-- A damage line in the frame of a cast of yours is that cast's, never the totem's: a Stormstrike's
+-- line seemed to pay the totem's debt, so the totem's own line was read as a Windfury proc and a
+-- groupmate's hit took it (the author's 2026-11-11 dungeon run).
 -- has a damage line come since t0 (up to now) in another frame than t's, not in a cast of yours'?
 function FFT.LineSince(t0, t, now) -- (1.31.17) made once, not at every look; a field: Lua's 200 locals
     for _, y in ipairs(clogMsgs) do
@@ -4046,14 +3813,12 @@ local function TotemLinesOwed(t, now)
     return math.max(byPlate, byLine) -- one attack can show both ways
 end
 
--- (1.31.20) Windfury on a swing that kills. The mob is dead, so the proc's attacks bring no number
--- over a nameplate (through your target they may: FFT.Adopt, 1.31.22; then no second alert) and
--- nothing told the proc: the author's 2026-11-14 08:47 log, 5234.508, a swing with your kill
--- line and one damage line in its frame (SPELL_DAMAGE "Windfury Weapon" in the game's file) and
--- no hit after; 3 of the 55 enchant procs of the 2026-11-13 10:28 dungeon log went the same way.
--- So: your kill line in the frame of your main-hand swing, no cast of yours in that frame, and a
--- damage line there (not a tick's) that no hit has taken once the frame is decided, beyond what
--- your totem owes. Shamans only, as the other Windfury rules; once per frame of lines.
+-- Windfury on a swing that kills: the mob is dead, so the proc's attacks bring no number over a
+-- nameplate (through your target they may: FFT.Adopt; then no second alert) and nothing told the
+-- proc (the author's 2026-11-14 08:47 log and 3 of 55 enchant procs in a dungeon run). So: your
+-- kill line in the frame of your main-hand swing, no cast of yours in that frame, and a damage line
+-- there (not a tick's) that no hit has taken once the frame is decided, beyond what your totem
+-- owes. Shamans only, as the other Windfury rules; once per frame of lines.
 function SWING_QUICK.KillProc(t)
     C_Timer.After(CLOG_WINDOW + 0.03, function()
         if not clog.byEvent then return end
@@ -4105,15 +3870,10 @@ local function ProcLinesAt(t, now)
     return math.max(0, k - math.max(0, TotemLinesOwed(t, now) - paid))
 end
 
--- (1.31.30) Windfury Weapon is a shaman's enchant: on a character the game names as another class
--- no line is a Windfury proc's. Until now only the totem's rules and the killing swing's asked the
--- class, so on any class an unused damage line in the frame of a swing or of a physical cast,
--- with a physical hit 0.23 or 0.50 s after it, was shown as "your extra attack (Windfury)" with
--- "Windfury!", and that swing then waited 0.96 s for its own hit. A hunter's 2026-11-20 16:48 log
--- (alone, 1.31.27), 17841.120: his Auto Shot's hit, 0.485 s after the shot and with its own line in
--- its frame, took a line left in the shot's frame by his summoned hawk's attack (whose hit came a
--- frame later) and was shown with "Windfury!". Replayed: now shown by its own line, no alert, no
--- other decision changed. Asked once the class reads; where the game gives none, as before.
+-- Windfury Weapon is a shaman's enchant: on a character the game names as another class no line is
+-- a Windfury proc's (a hunter's Auto Shot had taken a line his pet's attack left in the shot's
+-- frame and was shown with "Windfury!", the 2026-11-20 16:48 log). Asked once the class reads;
+-- where the game gives none, as before.
 function SWING_QUICK.NoWindfury()
     local no = SWING_QUICK.noWindfury
     if no == nil then
@@ -4149,11 +3909,9 @@ SwingProc = function(sw, now)
     return nil
 end
 
--- (1.28.14) A swing's line comes with PLAYER_SWING and its color says hit or miss (SWING_DAMAGE /
+-- A swing's line comes with PLAYER_SWING and its color says hit or miss (SWING_DAMAGE /
 -- SWING_MISSED), 0.46 s before the number. So a swing that hit is never a miss on its mob, nor the
--- other way round. The author's 2026-11-10 15:25 dungeon log: swing 17982.947 with a miss line, its
--- Dodge at +0.416 dropped for someone's hit at +0.436; swing 17956.964 with a hit line, a stranger's
--- Miss 1.50 s later shown as its hit and its own hit (+0.998) left out.
+-- other way round (strangers' hits had taken both, the author's 2026-11-10 15:25 dungeon log).
 -- Known only with event colors, for one melee swing in its frame whose melee lines agree.
 SWING_QUICK.Missed = function(sw)
     if sw.lineKind == nil then
@@ -4189,15 +3947,11 @@ local function InSlot(gap, anims)
     return false
 end
 
--- (1.31.27) The two attacks of one proc land a slot apart, or in one frame. The author's logs of
--- 2026-11-14 with the game's file beside them (a 5-man dungeon run and three solo recordings),
--- procs of two attacks whose two numbers are surely the author's: 146 of 151 one in each slot
--- (0.27 s apart), 2 both in the second slot in one frame (0.479 / 0.479, 0.483 / 0.483), once
--- 0.013 s apart (27200.625 / .638). In the dungeon a groupmate's hit in the first slot, just
--- after the first attack, took the proc's second line 7 times, and the second attack, 0.27 s
--- later, then had none. So a second hit within 0.10 s of the first, not in its frame, is no
--- attack of that proc: a slot is 0.06 s wide, and a slower weapon's two attacks came 0.137 s
--- apart (the 2026-11-10 19:58 log, solo: 0.365 and 0.502 s after the lines, three times).
+-- The two attacks of one proc land a slot apart, or in one frame: of 151 two-attack procs whose
+-- numbers are surely the author's (the 2026-11-14 logs, the game's file beside them) 146 one in
+-- each slot, 2 both in one frame, once 0.013 s apart. A groupmate's hit just after the first attack
+-- had taken the second line 7 times. So a second hit within 0.10 s of the first, not in its frame,
+-- is no attack of that proc: a slot is 0.06 s wide, and a slower weapon's two came 0.137 s apart.
 SWING_QUICK.SLOT_APART = 0.10
 
 -- A line of the proc at t, if one is left (its lines, less those a Windfury hit took), for a hit
@@ -4225,45 +3979,28 @@ function SWING_QUICK.LineIn(now, t, swingAt, anims)
 end
 
 -- An unused line of a proc for this physical hit: from your swing's proc on this mob, or from a
--- proc in your Stormstrike's frame (Windfury procs from it too, 560423.060 and 560461.639 in the
--- 09:59 log, its second attack 0.505 s and 0.500 s after; then no swing waits). Returns the line,
--- and what it was a proc of (the swing, or the cast).
--- (1.28.11) A swing's proc whose lines came after the swing's frame: its hits are timed from the
--- lines (13 such procs in the kept logs: 0.23, 0.50, the swing's own 0.956), or, now and then, from
--- the swing as if the lines had come with it. The author's 2026-11-10 12:33 log, solo: swing
--- 7407.949, two lines at +0.099, hits 0.229, 0.501 and the swing's own 0.911 s after the swing
--- (0.130, 0.402, 0.812 after the lines: all three dropped by 1.28.9). The same once in the
--- 2026-11-09 14:54 group log (578648.388: 0.228, 0.505, 0.914). What decides which isn't known, so
--- for such a proc a hit may fall in a slot measured from either moment; the third value returned
--- says which ("lines" / "swing"), and the swing's own hit follows what its Windfury hits showed
--- (SwingFor).
+-- proc in your Stormstrike's frame (then no swing waits). Returns the line, and what it was a proc
+-- of (the swing, or the cast).
+-- A swing's proc whose lines came after the swing's frame: its hits are timed from the lines, or
+-- now and then from the swing as if the lines had come with it (the author's 2026-11-09 14:54 and
+-- 2026-11-10 12:33 logs); what decides which isn't known. So a hit may fall in a slot measured
+-- from either moment; the third value returned says which ("lines" / "swing"), and the swing's own
+-- hit follows what its Windfury hits showed (SwingFor).
 local function ExtraAttackLine(plate, hit, now)
     -- (1.30.8) a glancing hit is a white swing's, never a Windfury attack's (see KindFits)
     if hit.miss or hit.glancing or hit.school ~= 1 or not clog.byEvent then return nil end -- needs event colors
     if SWING_QUICK.NoWindfury() then return nil end -- (1.31.30) another class has no Windfury Weapon
     -- Slots measured from the swing (or the cast) double the moments a stranger's hit can take a
-    -- line. Simulator, 10 fights each, with and without them: solo your hits shown 98.9% -> 99.3%
-    -- and nothing wrong; with 5 others +8 of yours for +13 of theirs, with 39 others -10 of yours
-    -- and +11 of theirs. So 1.28.11 used them outside a group only.
-    -- (1.30.7) In a party too, not in a raid: the author's logs of 2026-11-11 in a group of two
-    -- say otherwise than the simulator's party. 3 of 63 procs were timed from the swing (15:38 log
-    -- 28564.916, lines +0.106, hits +0.230 / +0.505; 29369; 16:56 log 32621.033, lines +0.113, hits
-    -- +0.231 / +0.505 / +0.910, "Windfury Weapon" by the game's file), each losing all its numbers
-    -- and "Windfury!". Replayed with these slots, against the game's files: 9 more hits shown in
-    -- those logs, 8 the author's and one swing's own (28565.878) that may be the warrior's; the
-    -- 2026-11-10 15:25 dungeon log (five players, 31 procs) unchanged. Simulator, 300 s, seeds 1-3:
-    -- with 1 other +6 of yours and none of theirs, with 4 others +2 and +2; a raid as before.
+    -- line, so not in a raid (simulator: with 39 others -10 of yours, +11 of theirs). In a party
+    -- they pay: 3 of 63 procs in the author's 2026-11-11 duo logs were timed from the swing, each
+    -- losing all its numbers; replayed against the game's files, 8 more of the author's shown.
     local bySwing = not IsInRaid()
-    -- (1.31.13) And only when the lines came 0.08 s or more after the swing or the cast, as in the
-    -- logs above (0.099-0.134 s). In a dungeon they come 0.03 s after it: the author's 2026-11-13
-    -- 10:28 log, 45 of 54 procs 0.025-0.045 s after, 9 in its frame, and every attack timed from the
-    -- lines (0.211-0.233 and 0.472-0.497 s, 80 of 80 by the game's file). There a slot from the swing
-    -- only moved the first slot's start to 0.17 s after the lines: 8 hits taken, 7 of them
-    -- strangers' (182177.122: a rogue's two instants 0.19 s after the lines, both attacks then
-    -- dropped), and in the 2026-11-11 dungeon log 40901.612 / .632. Replayed against the game's
-    -- files: +3 of the author's and -3 of others' in the first, -2 of others' in the second.
-    -- (1.31.17) SWING_QUICK.LineIn (above) and the slowest learned delays are made once, not for
-    -- every physical hit on a nameplate: a function and a sorted list each time before
+    -- And only when the lines came 0.08 s or more after the swing or the cast (0.099-0.134 s in
+    -- those logs). In a dungeon they come 0.03 s after it and every attack is timed from the lines
+    -- (80 of 80 by the game's file, the author's 2026-11-13 10:28 log); a slot from the swing there
+    -- only let strangers' hits in (7 of the 8 it took).
+    -- SWING_QUICK.LineIn (above) and the slowest learned delays are made once, not for every
+    -- physical hit on a nameplate: a function and a sorted list each time before
     local LineIn = SWING_QUICK.LineIn
     local base, asked
     for _, sw in ipairs(swings) do
@@ -4296,14 +4033,10 @@ local function ExtraAttackLine(plate, hit, now)
     end
 end
 
--- (1.26.3) a spell's miss line ("miss", the spell miss color) in this miss's own moment: a swing's
--- miss never brings one (its line, "swingMiss", comes with PLAYER_SWING). In the 09:59 log a
--- Stormstrike parried 0.439 s after a swing (560455.369, its miss line with it) fell in the swing's
--- window and was taken as the swing's; the swing's own hit, delayed by that Stormstrike, then had
--- no swing left (560455.925).
--- (1.28.0) Likewise a hit with your damage line in its moment and a harmful cast of yours in its
--- frame is that cast's (Stormstrike's), never the swing's: one 0.439 s after a swing fell in the
--- swing's window, and its line, left unused, then looked like a Windfury proc (sim/tests.lua).
+-- a spell's miss line ("miss", the spell miss color) in this miss's own moment: a swing's miss
+-- never brings one (its line, "swingMiss", comes with PLAYER_SWING), so a parried Stormstrike in
+-- the swing's window isn't the swing's. Likewise a hit with your damage line in its moment and a
+-- harmful cast of yours in its frame is that cast's, never the swing's (sim/tests.lua).
 local function OwnMissLineNow(hit, now)
     local want = hit.miss and "miss" or "damage"
     if not hit.miss then
@@ -4356,12 +4089,9 @@ end
 -- Combat Log mode: a physical hit (or miss) may be your swing's; everything else needs one of
 -- your Combat Log messages with it
 local function ClogHit(plate, hit, now)
-    -- (1.30.7) A hit in the frame of your harmful cast, with a damage line of yours in that frame,
-    -- is the cast's own before it is a Windfury attack: one such hit for each cast. The author's
-    -- 2026-11-11 15:38 log, 29098.123: Stormstrike 0.49 s after a proc, its hit taken as the
-    -- proc's second attack, and the real one 0.018 s later (29098.141) found Stormstrike's line a
-    -- frame old and was dropped. With slots from the swing in a party (ExtraAttackLine) the same
-    -- happened in the 2026-11-10 15:25 dungeon log (17824.851, Stormstrike 0.219 s after the swing).
+    -- A hit in the frame of your harmful cast, with a damage line of yours in that frame, is the
+    -- cast's own before it is a Windfury attack: one such hit for each cast (a Stormstrike's hit
+    -- taken as a proc's attack left the real one without a line, the author's 2026-11-11 logs).
     if hit.school == 1 and not hit.miss and OwnMissLineNow(hit, now) then
         local casts, waiting = 0, 0
         for _, c in ipairs(ownCasts) do
@@ -4380,13 +4110,10 @@ local function ClogHit(plate, hit, now)
         -- which moment this proc's hits are timed from, for the swing's own hit (SwingFor)
         if from == "swing" then of.hitsFromSwing = (of.hitsFromSwing or 0) + 1
         elseif from == "lines" then of.hitsFromLines = (of.hitsFromLines or 0) + 1 end
-        -- (1.30.1) "Windfury!" once per proc, at its first attack taken as yours: the moment the
-        -- proc is certain (its line used by a hit in a Windfury slot). A proc whose attacks all
-        -- miss gets none (precision over recall).
-        -- (1.30.2) Keyed by the proc's lines' moment, not by the swing or cast: one proc's two attacks
-        -- can be taken for two of them. The author's 2026-11-11 08:44 log: Stormstrike's proc at
-        -- 2878.334, its first attack (2878.561) taken as the cast's, the second (2878.836) as a swing's
-        -- that started at 2878.712 (PROC_BEFORE_SWING), and 1.30.1 showed "Windfury!" twice.
+        -- "Windfury!" once per proc, at its first attack taken as yours: the moment the proc is
+        -- certain. A proc whose attacks all miss gets none (precision over recall). Keyed by the
+        -- proc's lines' moment, not by the swing or cast: one proc's two attacks can be taken for
+        -- two of them.
         if not (SWING_QUICK.windfuryAt and math.abs(xm.t - SWING_QUICK.windfuryAt) <= SAME_FRAME) then
             SWING_QUICK.windfuryAt = xm.t
             if FFT.OnWindfury then FFT:OnWindfury() end
@@ -4521,12 +4248,10 @@ end
 
 function FFT:OnThreatUpdate(unit)
     if FFT.threatStale then FFT.FreshThreat() end
-    -- (1.31.49) Your threat read through "target" is a plain number where the nameplate's is hidden
-    -- (a log-only probe in 1.31.45-1.31.48; the author's 2026-12-06 logs, the game's combat log file
-    -- beside them): 0.70 x your damage on your target, Earth Shock twice, updated about every 1.2 s,
-    -- so up to that long after a hit's number, and not at all after a kill. No rule reads it: too
-    -- late to decide a number, and in a tick with a swing or cast of yours it rises whoever else
-    -- hit (it would have caught none of a battleground's 17 wrongly shown numbers).
+    -- Your threat read through "target" is a plain number where the nameplate's is hidden (the
+    -- author's 2026-12-06 logs): 0.70 x your damage, updated about every 1.2 s, and not at all
+    -- after a kill. No rule reads it: too late to decide a number, and in a tick with your own
+    -- swing or cast it rises whoever else hit.
     if IsSecret(unit) or not unit:find("^nameplate") then return end
     local plate = PlateOf(unit)
     local st = plate and plates[plate]
@@ -4715,8 +4440,6 @@ end
 ------------------------------------------------------------------------
 -- Combat Log state, for the log and /fft clog (the matching itself is "Combat Log mode")
 ------------------------------------------------------------------------
--- (1.15.3: the 1.13.2-1.14.5 probe is gone. What it showed in game is written where it's used:
--- totems in "Your totems, guardians and pet", the Combat Log in "Combat Log mode".)
 local function Try(f, ...) -- first return of f as text; "error" if it can't be called
     local ok, v = pcall(f, ...)
     if not ok then return "error" end
