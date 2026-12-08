@@ -2978,8 +2978,9 @@ end
 -- air: in the author's 2026-11-10 15:25 dungeon log (the game's file beside it) 249 of 262 hits
 -- shown by a line had it in their own frame, and of the 13 with an older one 7 were strangers',
 -- most taking a Windfury proc's lines, which wait 0.23 s for their own hits.
--- shieldOnly: only a damage shield's line (FFT.SchoolPossible)
-local function ClogFind(now, hit, plate, shieldOnly)
+-- shieldOnly: only a damage shield's line (FFT.SchoolPossible); notAfter: the hit didn't come
+-- right after a damage line, so no direct damage line of its frame is its (ClogDecide)
+local function ClogFind(now, hit, plate, shieldOnly, notAfter)
     SetAsideSwingMessages()
     local school = (not hit.miss) and hit.school or nil
     local best, bestD, bestKnows, bestEarly
@@ -2987,7 +2988,8 @@ local function ClogFind(now, hit, plate, shieldOnly)
     for _, m in ipairs(clogMsgs) do
         local d = math.abs(m.t - now)
         if not m.used and d <= CLOG_WINDOW and m.t - now <= LINE_AFTER_HIT and KindFits(m.kind, hit)
-            and (not shieldOnly or m.shield) then
+            and (not shieldOnly or m.shield)
+            and not (notAfter and d <= SAME_FRAME and m.kind == "damage" and not m.periodic and not m.shield) then
             local early = now - m.t > SAME_FRAME
             if early and not asked then
                 asked = true
@@ -3489,6 +3491,14 @@ end
 local function ClogDecide(p)
     local lonely = p.alone and LinesInMoment(p.now, p.hit, p.plate) == 1
     local m, air = ClogFind(p.now, p.hit, p.plate)
+    -- Your hit with your direct damage line in its frame is the event right after it (see
+    -- SWING_QUICK.NotAfterLine): any other hit there takes an older line, or none
+    if m and not air and not p.hit.miss and not p.hit.afterLine and m.kind == "damage"
+        and not m.periodic and not m.shield and math.abs(m.t - p.now) <= SAME_FRAME then
+        if logging then Log("  not the event right after your damage line: not that line") end
+        m, air = ClogFind(p.now, p.hit, p.plate, false, true)
+        lonely = false
+    end
     -- (1.31.23) a line in the hit's own frame (one from before needs your spell of that school on
     -- its way already): not for a school you aren't known to deal, unless it is a damage shield's
     if m and not air and not m.shield and not p.hit.miss and p.hit.school and p.hit.school ~= 1

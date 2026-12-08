@@ -2254,6 +2254,34 @@ Test("a totem's line in the swing's frame isn't taken for Windfury", function()
     Eq(Count(Decisions("show"), "Windfury"), 0, "no Windfury")
 end)
 
+-- Your direct damage line's hit is the event right after it in its frame (NOTES: Windfury in a crowd)
+Test("a stranger's hit after yours in your line's frame doesn't take your line", function()
+    NewGame()
+    At(1, function() Cast(8042); Line("SPELL_DAMAGE"); Hit("nameplate2", 8); Hit("nameplate1", 8) end)
+    Run(3)
+    Eq(#Decisions("show"), 1, "one number")
+    Eq(Count(Decisions("show"), "[nameplate2 "), 1, "the hit right after the line")
+end)
+
+Test("a stranger's hit before your line in its frame doesn't take it", function()
+    NewGame()
+    At(1, function() Hit("nameplate1", 8); Cast(8042); Line("SPELL_DAMAGE"); Hit("nameplate2", 8) end)
+    Run(3)
+    Eq(#Decisions("show"), 1, "one number")
+    Eq(Count(Decisions("show"), "[nameplate2 "), 1, "the hit right after the line")
+end)
+
+Test("a totem's late hit before your line in its frame still takes its own older line", function()
+    NewGame({db = {minionSchools = {[3606] = 4}}}) -- Searing Totem's Attack learned as Fire
+    At(1, function() Line("SPELL_CAST_SUCCESS") end) -- the totem's cast (no cast of yours)
+    At(1.2, function() Line("SPELL_DAMAGE") end)     -- its damage line, its hit still to come
+    At(1.25, function() Hit("nameplate1", 4); Cast(8042); Line("SPELL_DAMAGE"); Hit("nameplate1", 8) end)
+    Run(3)
+    Eq(#Decisions("show"), 2, "both numbers")
+    Eq(Count(Decisions("show"), " 4]"), 1, "the totem's")
+    Eq(Count(Decisions("show"), " 8]"), 1, "Earth Shock's")
+end)
+
 -- (1.28.14) From the 2026-11-10 15:25 dungeon log, read against the game's own combat log file.
 -- 17824.661: a proc's two lines, a tank's damage shield 0.010 s and the tank's swing 0.037 s later took
 -- them, and both Windfury hits were dropped
@@ -3820,7 +3848,8 @@ Test("a physical hit takes no line of its frame while nothing physical of yours 
     Run(3)
     Eq(Count(Decisions("show"), " 4]"), 2, "both fire hits have their lines")
     Eq(Count(Decisions("show"), " 1]") + Count(Decisions("show"), " 1 CRITICAL]"), 0, "neither physical hit shown")
-    Eq(Count(ForeverFloatingTextLog.lines, "nothing physical of yours is landing now"), 2, "and the log says why")
+    Eq(Count(ForeverFloatingTextLog.lines, "nothing physical of yours is landing now")
+        + Count(ForeverFloatingTextLog.lines, "not the event right after your damage line"), 2, "and the log says why")
     -- a groupmate's hit in the frame of your Lightning Bolt's line: the bolt's own hit comes later
     At(5, function() Cast(403) end)
     At(5.3, function() Line("SPELL_DAMAGE"); Hit("nameplate1", 1) end)
