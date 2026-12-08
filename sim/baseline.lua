@@ -11,8 +11,8 @@ return {runs = {
     {others = 39, seed = 2, yours = 473, shown = 375, missed = 98, wrong = 76},
     {others = 0, seed = 1, fps = 30, yours = 478, shown = 471, missed = 7, wrong = 0},
     {others = 0, seed = 2, fps = 30, yours = 460, shown = 454, missed = 6, wrong = 0},
-    {others = 10, seed = 1, fps = 30, yours = 444, shown = 404, missed = 40, wrong = 29},
-    {others = 10, seed = 2, fps = 30, yours = 466, shown = 405, missed = 61, wrong = 41},
-    {others = 39, seed = 1, fps = 30, yours = 452, shown = 356, missed = 96, wrong = 73},
-    {others = 39, seed = 2, fps = 30, yours = 479, shown = 374, missed = 105, wrong = 80},
+    {others = 10, seed = 1, fps = 30, yours = 444, shown = 392, missed = 52, wrong = 22},
+    {others = 10, seed = 2, fps = 30, yours = 466, shown = 393, missed = 73, wrong = 32},
+    {others = 39, seed = 1, fps = 30, yours = 452, shown = 349, missed = 103, wrong = 52},
+    {others = 39, seed = 2, fps = 30, yours = 479, shown = 361, missed = 118, wrong = 52},
 }}

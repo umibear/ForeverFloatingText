@@ -2887,6 +2887,26 @@ Test("a swing time learned at 0.355 s: a stranger's hit at 0.46 is no tie, and a
     Eq(ties, 0, "no tie")
 end)
 
+-- (1.31.60) below 60 frames a second a hit's moment is off by up to a frame: two hits a frame
+-- apart around the swing's moment are as close, while at 60 they aren't
+Test("at 30 fps: two hits a frame apart around your swing's moment can't be told apart", function()
+    for _, fps in ipairs({60, 30}) do
+        NewGame({db = {swingAnims = {["2.77"] = {{d = 0.355, n = 30}}}}})
+        SIM.FRAME = 1 / fps
+        GetFramerate = function() return fps end
+        At(1, function() Swing(2.77) end)
+        At(1.334, function() Hit() end)
+        At(1.367, function() Hit() end) -- 0.012 s from the learned 0.355, the other 0.021
+        Run(4)
+        if fps == 60 then
+            Eq(Count(Decisions("show"), "your swing, 0.37"), 1, "at 60 the nearer one is the swing's")
+        else
+            Eq(#Decisions("show"), 0, "at 30 neither is shown")
+            Eq(Count(ForeverFloatingTextLog.lines, "another hit as close"), 1, "and the log says why")
+        end
+    end
+end)
+
 -- 183545.919: a hit 0.959 s after the proc's lines shown for a 2.77 s swing (its own comes at 0.50 + 0.355)
 Test("a swing time learned at 0.355 s: after a Windfury proc its hit comes 0.855 s after the lines, not 0.96", function()
     NewGame({db = {swingAnims = {["2.77"] = {{d = 0.355, n = 30}}}}})

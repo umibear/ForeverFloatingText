@@ -3687,7 +3687,9 @@ local function ResolveSwing(sw)
         for _, cand in ipairs(group) do
             if cand ~= best then
                 local x = sw.extra
-                local close = Off(cand.d) - Off(best.d) < SWING_MARGIN
+                -- (1.31.60) below 60 frames a second a hit's moment is off by up to a frame
+                -- either way, so two hits that far apart are as close too
+                local close = Off(cand.d) - Off(best.d) < SWING_MARGIN + 2 * FrameSlack()
                 if x and #group == 2 and not x.used and not x.cands and not IsInRaid()
                     and math.abs(cand.now - best.now) <= 0.02 + FrameSlack() then -- the next frame at any rate
                     twin = cand
