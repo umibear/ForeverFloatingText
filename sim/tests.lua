@@ -122,7 +122,7 @@ local function Feed(kind, ...)
     for i = 1, 8 do G.feed[i] = v[i] end
     SIM.Fire("COMBAT_TEXT_UPDATE", kind)
 end
-local function HealOn(unit, amount) SIM.Fire("UNIT_COMBAT", unit, "HEAL", "", SIM.Secret(amount), 8) end
+local function HealOn(unit, amount, flag) SIM.Fire("UNIT_COMBAT", unit, "HEAL", flag or "", SIM.Secret(amount), 8) end
 
 -- What the addon did
 local function Decisions(what)
@@ -702,6 +702,61 @@ Test("with more heals than lines, someone of your group goes before a unit with 
     for _, x in ipairs(Shown()) do Ok(not x.plate, "nothing over the nameplate") end
     Eq(#Shown("damage"), 1, "one line, one heal shown")
     Eq(Shown("damage")[1].args[2], "Friend", "the groupmate's")
+end)
+
+-- (1.32.0) your heals of one frame: the crits in one text, the rest in another, listed in order
+local function Party(n)
+    SIM.inGroup = true
+    for i = 1, n do SIM.AddUnit("party" .. i, {guid = "Player-1-00" .. i, name = "Friend" .. i}) end
+end
+
+Test("a Chain Heal with one crit: the crit in one text, the other two in another, no names", function()
+    NewGame()
+    Party(2)
+    At(1, function()
+        Line("SPELL_HEAL"); Line("SPELL_HEAL"); Line("SPELL_HEAL")
+        HealOn("party1", 800, "CRITICAL"); HealOn("party2", 400); HealOn("player", 200)
+    end)
+    Run(2)
+    local s = Shown("damage")
+    Eq(#s, 2, "two texts")
+    Eq(s[1].fmt, "+%s", "the crit alone")
+    Eq(s[1].args[1], 800, "its amount")
+    Eq(s[1].crit, true, "styled as a crit")
+    Eq(s[2].fmt, "+%s, %s", "the rest listed, no names")
+    Eq(s[2].args[1], 400, "in the order they came")
+    Eq(s[2].args[2], 200, "both")
+    Eq(not s[2].crit, true, "not a crit")
+    for _, x in ipairs(Shown()) do Ok(not x.plate, "nothing over a nameplate") end
+end)
+
+Test("a Healing Stream tick on three, none a crit: one text; a stranger's heal in the frame isn't in it", function()
+    NewGame()
+    Party(3)
+    At(1, function()
+        Line("SPELL_PERIODIC_HEAL"); Line("SPELL_PERIODIC_HEAL"); Line("SPELL_PERIODIC_HEAL")
+        HealOn("party1", 90); HealOn("party2", 91); HealOn("player", 92); HealOn("party3", 500)
+    end)
+    Run(2)
+    local s = Shown("damage")
+    Eq(#s, 1, "one text")
+    Eq(s[1].fmt, "+%s, %s, %s", "three amounts")
+    Eq(table.concat(s[1].args, " "), "90 91 92", "yours, in order")
+    Eq(Count(ForeverFloatingTextLog.lines, "3 heals of yours at once"), 1, "the log says so")
+end)
+
+Test("with grouping off, each heal of a Chain Heal shows alone with its name", function()
+    NewGame({db = {groupHeals = false}})
+    Party(2)
+    At(1, function()
+        Line("SPELL_HEAL"); Line("SPELL_HEAL")
+        HealOn("party1", 800, "CRITICAL"); HealOn("party2", 400)
+    end)
+    Run(2)
+    local s = Shown("damage")
+    Eq(#s, 2, "two texts")
+    Eq(s[1].args[2], "Friend1", "with names")
+    Eq(s[2].args[2], "Friend2", "both")
 end)
 
 ------------------------------------------------------------------------

@@ -42,6 +42,7 @@ FFT.DEFAULTS = {
     showInterrupts = true,
     showHeals = true,
     showHotTicks = true,
+    groupHeals = true,     -- (1.32.0) your heals of one moment in two texts, crits and the rest (Heals.lua)
     showIncoming = true,   -- damage you take, at its own spot
     showIncomingHeals = true, -- heals others cast on you, at the same spot
     showHealerNames = true,   -- (1.26.0) "+420 [Name]": who healed you, from the combat text feed

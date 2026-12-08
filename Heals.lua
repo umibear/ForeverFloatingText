@@ -313,11 +313,44 @@ local function ShowHeal(h)
     FFT:Show(nil, nil, FFT.Color("colorHeal"), crit, opts)
 end
 
+-- (1.32.0) Your heals of one frame (a Chain Heal's three, a Healing Stream Totem's tick on the
+-- party) show as two texts: the crits in one, styled as a crit, the rest in the other ("+812,
+-- 406"). They are listed, never added up: amounts can be hidden. At the damage spot with no names,
+-- as they land on several people. They come in one frame: in the author's 2026-11-27 dungeon log a
+-- Chain Heal's three heals landed within 2 ms and the totem's ticks on up to 6 people at once,
+-- 284 frames with 2 to 6 of his heals in 45 minutes. Turned off, each shows alone as before.
+local function ShowHeals(list)
+    local kept = {}
+    for _, h in ipairs(list) do
+        if not FFT:TooSmall(h.amount) then kept[#kept + 1] = h end
+    end
+    if #kept < 2 or not db().groupHeals then
+        for _, h in ipairs(kept) do ShowHeal(h) end
+        return
+    end
+    local crits, rest = {}, {}
+    for _, h in ipairs(kept) do
+        local part = (h.flag == "CRITICAL") and crits or rest
+        part[#part + 1] = ns.FormatAmount(h.amount)
+    end
+    if #crits > 0 then FFT:CritSound() end
+    Log("  %d heals of yours at once: shown together, %d crits", #kept, #crits)
+    for _, part in ipairs({crits, rest}) do
+        if #part > 0 then
+            local slots = {}
+            for i = 1, #part do slots[i] = "%s" end
+            FFT:Show(nil, nil, FFT.Color("colorHeal"), part == crits,
+                SpotOptions("+" .. table.concat(slots, ", "), part))
+        end
+    end
+end
+
 -- Combat Log mode (1.15.6): a heal is yours when a heal line of yours came with it, as for damage
 -- (Core.lua, "Combat Log mode"). The Forever Floating Text filter sends one for each of your heals and
 -- heal-over-time ticks (Healing Wave, First Aid, totems...), in their own colors. A heal with no line
--- yet gets one more look after the window.
-local function ByCombatLog(h, at, final)
+-- yet gets one more look after the window. mine (the first look): your heals of the frame are
+-- gathered there to be shown together (ShowHeals); a heal found on the second look shows alone.
+local function ByCombatLog(h, at, final, mine)
     -- (1.31.40) A heal on a unit you can attack is never yours: it takes no line. A mob's heal on
     -- itself in the frame of your Chain Heal took one of its three lines, showed over the mob as
     -- yours, and the jump on a groupmate was left out (the author's 2026-11-27 dungeon log,
@@ -336,6 +369,7 @@ local function ByCombatLog(h, at, final)
             Log("%s heal %s %s: yours (Combat Log line, %+.3fs), %s", h.unit, S(h.amount), S(h.flag), d,
                 overPlate and "over its nameplate" or ("at the damage spot, " .. (h.nameUnit or "no name")))
         end
+        if mine then mine[#mine + 1] = h return end
         return ShowHeal(h)
     end
     if not final then
@@ -370,6 +404,7 @@ local function Resolve()
     queue = {}
     seenThisFrame = {}
     if not at then return end
+    local mine = {} -- your heals of this frame, shown together at the end (ShowHeals)
 
     if FFT:ClogActive() then
         -- (1.17.0) when heals outnumber your heal lines in a moment, the first heal to arrive took
@@ -382,8 +417,8 @@ local function Resolve()
             if (a.group or false) ~= (b.group or false) then return a.group or false end
             return a.order < b.order
         end)
-        for _, h in ipairs(list) do ByCombatLog(h, at, false) end
-        return
+        for _, h in ipairs(list) do ByCombatLog(h, at, false, mine) end
+        return ShowHeals(mine)
     end
 
     local c = DirectCast(list, at)
@@ -399,9 +434,8 @@ local function Resolve()
         end
         for _, h in ipairs(list) do
             Log("%s heal %s %s: yours (%s)", h.unit, S(h.amount), S(h.flag), c.name)
-            ShowHeal(h)
         end
-        return
+        return ShowHeals(list)
     end
 
     local solo = not IsInGroup()
@@ -411,10 +445,10 @@ local function Resolve()
         if not jump then tick, k = TickFor(h, at) end
         if jump then
             Log("%s heal %s: yours (%s jump, %.2fs after the first)", h.unit, S(h.amount), jump.name, at - jump.usedAt)
-            ShowHeal(h)
+            mine[#mine + 1] = h
         elseif tick then
             Log("%s heal %s: yours (%s tick %d)", h.unit, S(h.amount), tick.name, k)
-            ShowHeal(h)
+            mine[#mine + 1] = h
             -- solo, a cast seen ticking longer than before teaches its tick count
             local info = solo and Learned(tick.name)
             if info and k > info.ticks then info.ticks = k end
@@ -427,7 +461,7 @@ local function Resolve()
             end
             if learnedNow then
                 Log("%s heal %s: yours (%s tick, just learned)", h.unit, S(h.amount), learnedNow)
-                ShowHeal(h)
+                mine[#mine + 1] = h
             else
                 Log("%s heal %s %s: not yours", h.unit, S(h.amount), S(h.flag))
                 -- someone else healed you: that goes with what happens to you
@@ -437,6 +471,7 @@ local function Resolve()
             end
         end
     end
+    ShowHeals(mine)
 end
 
 -- A unit's own token. Other tokens (target, focus, mouseover, and compound ones like
@@ -545,7 +580,8 @@ function FFT:TestHeals()
     C_Timer.After(0.5, function()
         FFT:Show(nil, nil, FFT.Color("colorHeal"), false, SpotOptions("+%s %s", {1500, "Friend"}))
     end)
+    -- a Chain Heal with one crit: grouped (ShowHeals), or three on their own
     C_Timer.After(1.0, function()
-        FFT:Show(nil, nil, FFT.Color("colorHeal"), true, SpotOptions("+%s", {3200}))
+        ShowHeals({{amount = 3200, flag = "CRITICAL"}, {amount = 1600}, {amount = 800}})
     end)
 end
