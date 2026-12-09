@@ -253,6 +253,11 @@ for i = first + 1, last do
         if pAction then
             At(function() SIM.Fire("UNIT_COMBAT", "player", pAction, pFlag, SIM.Secret(1), tonumber(pSchool)) end)
         end
+        -- (1.31.64) the game's proc notice: its cast line ("Maelstrom Ready!") is the proc's, not a
+        -- totem's (FFT.NoteProcCast; Procs.lua isn't loaded here). It blocked Magma Totem's icon.
+        if rest:find("^proc notice") then
+            At(function() FFT.NoteProcCast(GetTime()) end)
+        end
         if rest:find("^fight starts") then
             At(function() SIM.inCombat = true; SIM.Fire("PLAYER_REGEN_DISABLED") end)
         end

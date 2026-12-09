@@ -140,8 +140,12 @@ end
 local ctHooked, ctHiddenByUs = false, false
 local function MuteNotHide() return FFT.db.enabled and FFT.db.showLowWarnings end
 local LOW_MARKS = {
-    {field = "lowHealth", text = function() return HEALTH_LOW or "Health Low" end},
-    {field = "lowMana", text = function() return MANA_LOW or "Mana Low" end},
+    {field = "lowHealth", text = function() return HEALTH_LOW or "Health Low" end,
+        color = function() return {1, 0.1, 0.1} end}, -- Blizzard's color for them
+    -- (1.31.64) mana's blue (asked for 2026-12-09): your mana gains' color; the mana bar's 0, 0, 1
+    -- (PowerBarColorUtil.lua) is too dark to read as text
+    {field = "lowMana", text = function() return MANA_LOW or "Mana Low" end,
+        color = function() return FFT.Color("colorPower") end},
 }
 local LOW_AGAIN = 5 -- seconds: hovering at 20% doesn't repeat it
 local lowWas, lowShownAt = {}, {}
@@ -165,7 +169,7 @@ local function CheckLowMarks(f)
                     -- own (CombatText.lua: one HEALTH_LOW / MANA_LOW message per crossing, scrolling and
                     -- fading as any). 1.31.0-1.31.11 kept it at the procs spot while under 20% (up to
                     -- 600 s); the author, 2026-11-13: it should just show briefly.
-                    FFT:ShowAlert(m.text(), {1, 0.1, 0.1}) -- Blizzard's color for them
+                    FFT:ShowAlert(m.text(), m.color())
                 end
             elseif not on and lowWas[m.field] then
                 Log("Blizzard's combat text: %s off", m.field)

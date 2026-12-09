@@ -1450,12 +1450,13 @@ function FFT:OnOwnCast(spellID, castGUID)
         -- Searing Totem and Strength of Earth Totem left no cast line at all in the 1.13.0 log
         -- (2026-11-06, solo), while 7 regular Fire hits were dropped. Their times are needed to
         -- work out totem hits.
+        if type(castName) == "string" then FFT.NoteUntargeted(t, spellID, castName) end -- (1.31.64) for icons
         if not Plain(C_Spell.IsSpellHelpful(spellID)) then
             Log("your cast %s (id %s, not harmful or helpful: not matched)",
                 S(C_Spell.GetSpellName(spellID)), tostring(spellID))
             -- (1.31.61) a trap is such a cast: its damage comes when a mob walks in (FFT.PlacedVote)
             if type(castName) == "string" and sent ~= false then
-                FFT.placed[#FFT.placed + 1] = {t = t, name = castName}
+                FFT.placed[#FFT.placed + 1] = {t = t, name = castName, spell = spellID}
                 while FFT.placed[1] and t - FFT.placed[1].t > FFT.PLACED_WINDOW do table.remove(FFT.placed, 1) end
             end
         end
@@ -2112,6 +2113,19 @@ local function LearnFromLine(plate, hit, now, line)
     if line.periodic then
         local list = dots[plate]
         if not list then return end
+        -- (1.31.64) a tick no spell of yours of its school on that mob explains, with one spell of
+        -- yours there whose school isn't learned: a vote for that school (FFT.VoteSchool), one an
+        -- application. A weapon's proc that only ticks ("Bigger Rock to the Face", physical, every
+        -- 2 s: the game's files of the author's 2026-11 dungeon logs) never learned one, so it
+        -- stood for any hit on its mob for 2.5 s as a spell on its way, and took icons from all.
+        local known, unknown, nUnknown = false, nil, 0
+        for key, d in pairs(list) do
+            local age, s = now - d.t0, SpellSchool(d.name)
+            if not key:find("#prev", 1, true) and age > 0.5 and age <= DOT_WATCH then
+                if s == school then known = true elseif s == nil then nUnknown, unknown = nUnknown + 1, d end
+            end
+        end
+        if not known and nUnknown == 1 then FFT.VoteSchool(unknown, school, "a tick on its mob") end
         for key, d in pairs(list) do
             local age = now - d.t0
             if not key:find("#prev", 1, true) and SpellSchool(d.name) == school and age > 0.5 and age <= DOT_WATCH then
@@ -3568,6 +3582,142 @@ function SWING_QUICK.NotAfterLine(p, m)
     return true
 end
 
+-- (1.31.64) Icons for what you cast at no mob (FFT.IconFor).
+-- A spell whose hits come in its cast's own moment: Fire Nova, which the game calls helpful (so it
+-- was never among your attacks: 4 of its 396 shown numbers had an icon), its hits 0.000-0.011 s
+-- after its cast on every mob around (the game's file of the author's 2026-11-22 18:29 log, 23
+-- casts). Every cast of yours that isn't an attack counts (db.momentStats, by name): one whose casts
+-- bring a hit of yours in their moment 75% of the time or more, of one school for 75% of them, is
+-- such a spell of that school; 25% or less, it isn't one (Healing Wave, a totem), and from 5 casts.
+-- Until then, a hit in its moment could be it: no icon.
+-- A totem's pulse: Magma Totem's hits come every 2 s from its cast, on every mob in reach at once,
+-- each a little late or early: -0.003 to +0.019 s in the game's files of the author's 2026-11
+-- dungeon logs, -0.041 to +0.099 s in his 2026-12-09 14:11 open-world one (2.094, 4.089, 6.099,
+-- 8.035 s after a cast). A placed cast's (FFT.placed: a totem, a trap) beat is learned from hits
+-- of yours nothing else explains, not where your swing's proc of that school lands (FFT.AfterSwing):
+-- the longest whole or half second P (DoT periods are such too) on whose steps, PLACED_EARLY to
+-- PLACED_LATE off, 3 or more of a cast's pulses of one school fall, its first step among them, at
+-- most one pulse off it; the same P from two casts (db.placedBeats: period and school). A hit of
+-- that school on the newest such cast's beat, up to PLACED_WATCH after it, then counts as it. (The first draft took
+-- the first pulse's time as P, within 0.03 s: in the open world it learned nothing.)
+-- Searing Totem's attacks keep no beat (2.31, 4.74, 7.17 s...): none. Totem slots can't tell:
+-- GetTotemInfo is secret under combat restrictions (TotemDocumentation.lua,
+-- SecretWhenTotemSlotSecret).
+FFT.untargeted = {}       -- your casts that aren't attacks, of the last PLACED_WATCH s: {t, spell, name}
+FFT.MOMENT_SPELL = 0.02   -- a hit this near its cast is in its moment
+FFT.PLACED_EARLY = -0.06  -- a pulse this early on its step still on it
+FFT.PLACED_LATE = 0.12    -- and this late
+FFT.PLACED_WATCH = 60     -- seconds after a placed cast its beat is looked at
+FFT.placedSeen = {}       -- spell name -> the period one cast showed (learned when another agrees)
+
+function FFT.NoteUntargeted(t, spell, name)
+    local u = FFT.untargeted
+    u[#u + 1] = {t = t, spell = spell, name = name}
+    while u[1] and t - u[1].t > FFT.PLACED_WATCH do table.remove(u, 1) end
+    db.momentStats = db.momentStats or {}
+    local s = db.momentStats[name] or {casts = 0, hits = 0, schools = {}}
+    db.momentStats[name] = s
+    s.casts = s.casts + 1
+end
+
+-- the school a cast's hits come with in its moment; false: it brings none; nil: not known yet
+function FFT.MomentSchool(name)
+    local s = db.momentStats and db.momentStats[name]
+    if not s or s.casts < 5 then return nil end
+    if s.hits <= 0.25 * s.casts then return false end
+    if s.hits < 0.75 * s.casts then return nil end
+    for school, k in pairs(s.schools) do
+        if k >= 0.75 * s.hits then return school end
+    end
+    return nil
+end
+
+function FFT.NewestPlaced() -- (FFT.*: this file is at Lua's 200 locals)
+    local newest = {}
+    for i = #FFT.placed, 1, -1 do
+        local c = FFT.placed[i]
+        if not newest[c.name] then newest[c.name] = c end
+    end
+    return newest
+end
+
+-- a hit of yours where your swing at its mob procs its school (ProcWindow, learned): a weapon's
+-- proc can be it. Not any hit up to PROC_MAX after a swing: a Magma Totem pulse 0.14 s after one,
+-- with no fire proc of the swing's known, kept its beat from being learned (2026-12-09 14:11 log).
+function FFT.AfterSwing(p)
+    local lo, hi = ProcWindow(p.hit.school)
+    if not lo then return false end
+    for _, sw in ipairs(swings) do
+        local dt = p.now - sw.t
+        if not sw.ranged and sw.plate == p.plate and dt >= lo and dt <= hi then return true end
+    end
+    return false
+end
+
+-- how far a pulse is from step k of a beat P after its cast: inside [EARLY, LATE] it's on it
+function FFT.OnBeat(off, period)
+    local k = math.floor(off / period + 0.5)
+    local d = off - k * period
+    return k >= 1 and d >= FFT.PLACED_EARLY and d <= FFT.PLACED_LATE
+end
+
+function FFT.PlacedCandidates(now, school, Add)
+    for name, c in pairs(FFT.NewestPlaced()) do
+        local b = db.placedBeats and db.placedBeats[name]
+        local off = now - c.t
+        if b and b.school == school and off > 0 and off <= FFT.PLACED_WATCH and FFT.OnBeat(off, b.period) then
+            Add(c.spell, c.name)
+        end
+    end
+end
+
+-- the longest whole or half second beat (1 s or more) on which 3 steps or more of a cast's pulses
+-- fall, its first step among them, with at most one of its pulses off it; nil if none. The first
+-- step: Windfury Totem, put down 2 s before Magma Totem, learned Magma's beat from its 2nd step on,
+-- and their pulses then had two spells (Maraudon replay: 71 of them)
+function FFT.PlacedPeriod(offs)
+    for p = 5, 1, -0.5 do
+        local steps, on, n = {}, 0, 0
+        for _, o in ipairs(offs) do
+            if FFT.OnBeat(o, p) then
+                on = on + 1
+                local k = math.floor(o / p + 0.5)
+                if not steps[k] then steps[k] = true; n = n + 1 end
+            end
+        end
+        if n >= 3 and steps[1] and on >= #offs - 1 then return p end
+    end
+end
+
+function FFT.LearnPlaced(now, school)
+    for name, c in pairs(FFT.NewestPlaced()) do
+        local off = now - c.t
+        if off > 0 and off <= FFT.PLACED_WATCH and not c.period
+            and not (db.placedBeats and db.placedBeats[name]) then
+            -- by school: a Windfury hit 1.9 s after a Magma Totem, among its pulses, kept it from
+            -- being learned (the author's 2026-12-09 14:11 log)
+            c.offs = c.offs or {}
+            local offs = c.offs[school] or {}
+            c.offs[school] = offs
+            local last = offs[#offs]
+            if (not last or off - last > 0.2) and #offs < 8 then -- one pulse on many mobs: once
+                offs[#offs + 1] = off
+                local p = FFT.PlacedPeriod(offs)
+                if p then
+                    c.period = p
+                    if FFT.placedSeen[name] == p then
+                        db.placedBeats = db.placedBeats or {}
+                        db.placedBeats[name] = {period = p, school = school}
+                        Log("  learned: %s's hits every %.1fs from its cast, school %d (for its icon)", name, p, school)
+                    else
+                        FFT.placedSeen[name] = p
+                    end
+                end
+            end
+        end
+    end
+end
+
 -- (1.31.62) The spell a hit decided yours by a line of yours is from, for its icon (FFT.SetIcon):
 -- only when one thing of yours can have made it. Each counts: a cast of yours at its mob in its
 -- frame (an instant spell's hit comes in its cast's frame) or still on its way, a tick of your DoT
@@ -3580,8 +3730,10 @@ function FFT.IconFor(p, m)
     if m and (m.shield or IsMelee(m)) then return end
     local hit, now, plate = p.hit, p.now, p.plate
     local school = (not hit.miss) and hit.school or nil
+    local why, src = {}, "cast" -- (1.31.64) what could be it, for the log
     local n, spell, name, seen = 0, nil, nil, {}
     local function Add(s, nm)
+        why[#why + 1] = s == nil and ((nm or src) .. " ?") or (nm or tostring(s))
         if s == nil then n = n + 2; return end -- something of yours, spell unknown
         if not seen[s] then seen[s] = true; n = n + 1; spell, name = s, nm end
     end
@@ -3593,9 +3745,10 @@ function FFT.IconFor(p, m)
         local known = SpellSchool(c.name)
         if c.plate == plate and not (school and known and known ~= school)
             and (math.abs(dt) <= SAME_FRAME or (dt > SAME_FRAME and dt <= FLIGHT_WINDOW and not c.landed)) then
-            if school and not known then Add(nil) else Add(c.spell, c.name) end
+            if school and not known then Add(nil, c.name) else Add(c.spell, c.name) end
         end
     end
+    src = "totem or pet"
     for _, c in ipairs(minionCasts) do
         local dt = now - c.t
         local ms = MinionSchool(c.id)
@@ -3603,8 +3756,11 @@ function FFT.IconFor(p, m)
             if school and not ms then Add(nil) else Add(c.id) end
         end
     end
+    src = "a cast line with no cast of yours"
     if school and IsMinionSchool(school) and MinionCastLine(now) then Add(nil) end
-    if school then
+    -- (1.31.64) not a hit a direct damage line took: a Magma Totem pulse 0.28 s after a Flame Shock
+    -- tick took Flame Shock's icon (the author's 2026-12-09 14:11 log)
+    if school and not (m and m.kind == "damage" and not m.periodic) then
         for _, d in pairs(dots[plate] or {}) do
             local info = DotInfo(d.name)
             local age = now - d.t0
@@ -3614,6 +3770,24 @@ function FFT.IconFor(p, m)
             end
         end
     end
+    -- (1.31.64) your casts at no mob in the hit's moment (Fire Nova); a totem's pulse on its beat
+    src = "a cast at no mob"
+    for _, u in ipairs(FFT.untargeted) do
+        if math.abs(now - u.t) <= FFT.MOMENT_SPELL then
+            local s = db.momentStats and db.momentStats[u.name]
+            if school and s and not u.counted then
+                u.counted = true
+                s.hits, s.schools[school] = s.hits + 1, (s.schools[school] or 0) + 1
+            end
+            local ms = FFT.MomentSchool(u.name)
+            if ms == nil then Add(nil, u.name) elseif ms and (school == nil or ms == school) then Add(u.spell, u.name) end
+        end
+    end
+    if school and not FFT.AfterSwing(p) then
+        if n == 0 then FFT.LearnPlaced(now, school) end
+        FFT.PlacedCandidates(now, school, Add)
+    end
+    if n > 1 and logging then Log("  no icon: %s", table.concat(why, ", ")) end
     if n == 1 then FFT.SetIcon(hit, spell, name) end
 end
 

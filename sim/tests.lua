@@ -346,6 +346,14 @@ Test("low mana / health: Blizzard's frame runs unseen, its warning shows at the 
     local t = LowTexts()
     Eq(#t, 3, "Mana Low twice, Health Low once")
     Eq(t[3], "Health Low", "the game's words")
+    -- (1.31.64) Mana Low in your mana gains' blue, Health Low in Blizzard's red
+    local colors = {}
+    for _, s in ipairs(Shown("alerts")) do
+        if s.text == "Mana Low" or s.text == "Health Low" then colors[s.text] = s.color end
+    end
+    local blue = G.FFT.Color("colorPower")
+    Eq(table.concat(colors["Mana Low"], " "), table.concat(blue, " "), "Mana Low: the resource gains' color")
+    Eq(colors["Health Low"][1], 1, "Health Low: red")
 end)
 
 -- (1.31.6) The author, 2026-11-12: "now that i died, i see mana low health low texts"
@@ -820,9 +828,77 @@ Test("icons: your DoT's tick on its learned beat has its spell's", function()
     At(1, function() Cast(8050); Line("SPELL_DAMAGE"); Hit("nameplate1", 4) end)
     At(4, function() Line("SPELL_PERIODIC_DAMAGE"); Hit("nameplate1", 4) end)
     At(5.2, function() Line("SPELL_PERIODIC_DAMAGE"); Hit("nameplate1", 4) end) -- off its beat: not told
-    Run(6)
-    Eq(#Decisions("show"), 3, "all three shown")
-    Eq(ShownFmts(), "|T1004:0|t %s | |T1004:0|t %s | nil", "icons")
+    -- (1.31.64) on its beat but a direct damage line's: not a tick (a Magma Totem pulse took it)
+    At(7, function() Line("SPELL_DAMAGE"); Hit("nameplate1", 4) end)
+    Run(8)
+    Eq(#Decisions("show"), 4, "all four shown")
+    Eq(ShownFmts(), "|T1004:0|t %s | |T1004:0|t %s | nil | nil", "icons")
+end)
+
+-- (1.31.64) what you cast at no mob (FFT.IconFor): a totem's pulse, a spell whose hits come in its
+-- cast's moment
+Test("icons: a totem's pulses on its beat, learned from two casts; before, or off the beat, none", function()
+    NewGame()
+    SIM.spells[10586] = {name = "Magma Totem", icon = 1007} -- neither harmful nor helpful
+    SIM.spells[8512] = {name = "Windfury Totem", icon = 1006}
+    ForeverFloatingTextDB.spellSchools = {["Flame Shock"] = 4} -- fire is yours to deal
+    local function Pulse(unit) Line("SPELL_DAMAGE"); Hit(unit, 4) end
+    -- each Magma Totem 2 s after a Windfury Totem: its pulses are on Windfury Totem's 2nd step on too
+    -- (Maraudon); each pulse a little late or early, as in the open world (2026-12-09 14:11 log)
+    At(1, function() Cast(8512) end)
+    At(3, function() Cast(10586) end)
+    for _, t in ipairs({5.1, 7.05, 9.1}) do At(t, function() Pulse("nameplate1") end) end
+    At(20, function() Cast(8512) end)
+    At(22, function() Cast(10586) end)
+    for _, t in ipairs({24.05, 25.95}) do At(t, function() Pulse("nameplate1") end) end
+    At(28.1, function() Pulse("nameplate1"); Pulse("nameplate2") end) -- the second cast agrees: learned
+    At(30, function() Pulse("nameplate1") end)
+    At(31, function() Pulse("nameplate1") end) -- off its beat
+    Run(33)
+    Eq(#Decisions("show"), 9, "all shown")
+    Eq(ShownFmts(), "nil | nil | nil | nil | nil | |T1007:0|t %s | |T1007:0|t %s | |T1007:0|t %s | nil", "icons")
+    Eq(ForeverFloatingTextDB.placedBeats["Magma Totem"].school, 4, "its school")
+    Eq(ForeverFloatingTextDB.placedBeats["Magma Totem"].period, 2, "its beat, in half seconds")
+    Eq(ForeverFloatingTextDB.placedBeats["Windfury Totem"], nil, "none for Windfury Totem: no pulse on its first step")
+end)
+
+Test("icons: a spell whose hits come in its cast's moment (Fire Nova) has its icon from its 5th cast", function()
+    NewGame()
+    SIM.spells[8498] = {name = "Fire Nova", helpful = true, icon = 1008} -- the game calls it helpful
+    ForeverFloatingTextDB.spellSchools = {["Flame Shock"] = 4}
+    for k = 1, 6 do
+        At(k * 10, function()
+            Cast(8498)
+            Line("SPELL_DAMAGE"); Hit("nameplate1", 4)
+            Line("SPELL_DAMAGE"); Hit("nameplate2", 4)
+        end)
+    end
+    Run(62)
+    Eq(#Decisions("show"), 12, "all shown")
+    Eq(ShownFmts(), ("nil | "):rep(8) .. "|T1008:0|t %s | |T1008:0|t %s | |T1008:0|t %s | |T1008:0|t %s", "icons")
+end)
+
+-- "Bigger Rock to the Face": a weapon's proc, physical, that only ticks. Unlearned, it stood for
+-- any hit on its mob 2.5 s after it as a spell on its way.
+Test("icons: a proc that only ticks learns its school from its ticks, and then takes no other spell's icon", function()
+    NewGame()
+    SIM.spells[1306816] = {name = "Bigger Rock to the Face", harmful = true, icon = 1009}
+    SIM.spells[8050] = {name = "Flame Shock", harmful = true, icon = 1004}
+    ForeverFloatingTextDB.spellSchools = {["Flame Shock"] = 4}
+    local function Tick() Line("SPELL_PERIODIC_DAMAGE"); Hit("nameplate1", 1) end
+    for _, t in ipairs({1, 7, 13}) do
+        At(t, function() Cast(1306816, true) end)
+        At(t + 2, Tick)
+    end
+    At(14, function() Cast(8050); Line("SPELL_DAMAGE"); Hit("nameplate1", 4) end) -- 2 votes: could be it
+    At(20, function() Cast(1306816, true) end)
+    At(21, function() Cast(8050); Line("SPELL_DAMAGE"); Hit("nameplate1", 4) end)
+    Run(23)
+    Eq(ForeverFloatingTextDB.spellSchools["Bigger Rock to the Face"], 1, "learned: physical")
+    Eq(#Decisions("show"), 5, "all shown")
+    local f = {}
+    for _, s in ipairs(G.shown) do if s.key ~= "alerts" then f[#f + 1] = tostring(s.fmt) end end -- ticks at 3, 9; fire at 14; tick at 15; fire at 21
+    Eq(f[3] .. " | " .. f[5], "nil | |T1004:0|t %s", "Flame Shock's icon only once the proc's school is learned")
 end)
 
 Test("a swing's hit 0.461 s after it is yours; the log names the mob swung at", function()

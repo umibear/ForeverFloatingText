@@ -166,7 +166,8 @@ function ns.CreateOptions(FFT)
     Checkbox("damageIcons", "Show spell icons",
         "An icon before your number when only one thing of yours can have made it: your swing, "
         .. "your shot, a spell of yours in its cast's moment or on its way, your damage over time's "
-        .. "tick, your totem's or pet's attack, Windfury's attacks, your heal in its cast's moment, "
+        .. "tick, your totem's or pet's attack, your totem's pulse on its beat, Windfury's attacks, "
+        .. "your heal in its cast's moment, "
         .. "your heal over time's tick on its beat. Other numbers show without one.")
     Checkbox("showInterrupts", "Show interrupts",
         "\"Interrupted\" over an enemy when your Earth Shock, Kick, Counterspell or similar stops its cast. "
