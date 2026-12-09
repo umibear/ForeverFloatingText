@@ -207,6 +207,8 @@ function ns.CreateOptions(FFT)
         .. "If another addon shows incoming damage, turn it off there.", ApplyBlizzard)
     Checkbox("showIncomingMisses", "Show avoided attacks",
         "Attacks on you that miss, or that you dodge, parry, block, resist, absorb or are immune to.")
+    Checkbox("showPetIncoming", "Show damage your pet takes", -- (1.31.66)
+        "\"Pet -123\" at the incoming position, in the pet color; its avoided attacks too, with the option above.")
     Checkbox("showIncomingHeals", "Show incoming healing",
         "Heals other players cast on you, in the healing color. "
         .. "Your own heals on yourself are shown with your healing done.", ApplyBlizzard)

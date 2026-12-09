@@ -12,10 +12,11 @@ as yours.
   damage-over-time ticks smaller, or all in one scrolling area if you prefer (Damage options)
 - The spell's icon before a number when only one thing of yours can have made it: your swings,
   shots, a spell in its cast's moment or on its way, your damage-over-time ticks, Windfury,
-  your totem's pulses on their beat (Magma Totem), Fire Nova
+  your totem's pulses on their beat (Magma Totem), Fire Nova, your channel's hits while it runs
+  (Volley)
 - Your heals, heal-over-time ticks included, with their spell's icon: a heal in its cast's moment,
   a tick on its spell's beat (learned from your casts); icons can be turned off apart from damage's
-- Damage and heals you take, with who healed you on direct heals
+- Damage and heals you take, with who healed you on direct heals; damage your pet takes
 - Mana, rage and energy you gain (Mana Spring Totem, potions)
 - Alerts: Windfury, your dispels, cooldowns ready, your target's emotes, entering and leaving combat
   (killing blows if you want them)

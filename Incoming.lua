@@ -23,32 +23,46 @@ local function Options(fmt, args)
         font = db.incomingFont, outline = db.incomingOutline, size = db.incomingSize}
 end
 
-local function ShowWord(word)
+local function ShowWord(word, pet)
     if not FFT.db.showIncomingMisses then return end
+    if pet then
+        FFT:Show(nil, nil, FFT.Color("colorPet"), false, Options(FFT.PetPrefix() .. "%s", {word}))
+        return
+    end
     FFT:Show(nil, word, FFT.Color("colorMiss"), false, Options())
 end
 
-function FFT:OnIncoming(action, flag, amount, school)
+-- (1.31.66) Damage your pet takes: UNIT_COMBAT for "pet", the event Blizzard's own pet frame draws its
+-- hit numbers from (PetFrame.lua: RegisterUnitEvent("UNIT_COMBAT", "pet", "player"), then
+-- CombatFeedback_OnCombatEvent). The same actions and flags as yours; it's yours alone, no guess.
+-- Drawn at the incoming position, "Pet -123" in the pet color.
+function FFT.PetPrefix() return (PET or "Pet") .. " " end
+
+-- pet: true for your pet's (showPetIncoming)
+function FFT:OnIncoming(action, flag, amount, school, pet)
     local db = self.db
     if not (db.enabled and db.showIncoming) then return end
+    if pet and not db.showPetIncoming then return end
     action, flag = Plain(action), Plain(flag)
     if not action then return end
-    Log("player %s %s %s school %s", action, S(flag), S(amount), S(school))
+    Log("%s %s %s %s school %s", pet and "pet" or "player", action, S(flag), S(amount), S(school))
 
     if action == "WOUND" then
         if Plain(amount) == 0 then
             -- an attack that did nothing: the flag says how, else it missed
-            ShowWord((flag and _G[flag]) or MISS)
+            ShowWord((flag and _G[flag]) or MISS, pet)
             return
         end
         local color = db.incomingSchoolColors and ns.SchoolColor(school, true) or FFT.Color("colorIncoming")
+        if pet then color = FFT.Color("colorPet") end
         local crit = (flag == "CRITICAL" or flag == "CRUSHING")
         -- (1.18.0) partly blocked by your shield: "-123 (Block)", Blizzard's own string
         local fmt = (flag == "BLOCK_REDUCED" and db.markBlocked and COMBAT_TEXT_BLOCK_REDUCED)
             and ("-" .. COMBAT_TEXT_BLOCK_REDUCED) or "-%s"
+        if pet then fmt = FFT.PetPrefix() .. fmt end
         self:Show(nil, nil, color, crit, Options(fmt, {ns.FormatAmount(amount)}))
     elseif AVOIDED[action] then
-        ShowWord(_G[action] or action)
+        ShowWord(_G[action] or action, pet)
     end
 end
 

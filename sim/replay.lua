@@ -253,6 +253,15 @@ for i = first + 1, last do
         if pAction then
             At(function() SIM.Fire("UNIT_COMBAT", "player", pAction, pFlag, SIM.Secret(1), tonumber(pSchool)) end)
         end
+        -- (1.31.66) your channel's start and stop ("your channel Volley started (id 14295)")
+        local chName, chId = rest:match("^your channel (.-) started %(id (%d+)%)$")
+        if chName then
+            local id = tonumber(chId)
+            SIM.spells[id] = SIM.spells[id] or {name = chName, harmful = true}
+            At(function() SIM.Fire("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-3-0-0-" .. id .. "-ch", id) end)
+        elseif rest:find("^your channel .- stopped$") then
+            At(function() SIM.Fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-3-0-0-0-ch", 0) end)
+        end
         -- (1.31.64) the game's proc notice: its cast line ("Maelstrom Ready!") is the proc's, not a
         -- totem's (FFT.NoteProcCast; Procs.lua isn't loaded here). It blocked Magma Totem's icon.
         if rest:find("^proc notice") then

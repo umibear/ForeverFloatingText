@@ -712,6 +712,23 @@ Test("with more heals than lines, someone of your group goes before a unit with 
     Eq(Shown("damage")[1].args[2], "Friend", "the groupmate's")
 end)
 
+-- (1.31.66) damage your pet takes: UNIT_COMBAT for "pet" (Blizzard's PetFrame.lua draws it too)
+Test("your pet's damage taken and avoided attacks show at the incoming position, \"Pet -123\"", function()
+    NewGame()
+    local function OnPet(action, flag, amount) SIM.Fire("UNIT_COMBAT", "pet", action, flag, SIM.Secret(amount), 1) end
+    At(1, function() OnPet("WOUND", "", 120) end)
+    At(2, function() OnPet("DODGE", "", 0) end)
+    At(3, function() OnPet("WOUND", "CRITICAL", 300) end)
+    At(4, function() ForeverFloatingTextDB.showPetIncoming = false; OnPet("WOUND", "", 90) end)
+    Run(5)
+    local fmts, crit = {}, {}
+    for _, s in ipairs(Shown("incoming")) do fmts[#fmts + 1] = tostring(s.fmt); crit[#crit + 1] = tostring(s.crit) end
+    Eq(table.concat(fmts, " | "), "Pet -%s | Pet %s | Pet -%s", "shown, the last one off")
+    Eq(table.concat(crit, " "), "false false true", "its crit as a crit")
+    Eq(Shown("incoming")[1].color, G.FFT.Color("colorPet"), "in the pet color")
+    Eq(Count(ForeverFloatingTextLog.lines, " pet WOUND "), 2, "logged while shown, for replays")
+end)
+
 -- (1.31.63) icons on your heals (Heals.lua, HealIcon); the author's 2026-11-27 healer log
 local function CastOn(id, target)
     G.castN = G.castN + 1
@@ -894,6 +911,26 @@ Test("icons: a spell whose hits come in its cast's moment (Fire Nova) has its ic
     Run(62)
     Eq(#Decisions("show"), 12, "all shown")
     Eq(ShownFmts(), ("nil | "):rep(8) .. "|T1008:0|t %s | |T1008:0|t %s | |T1008:0|t %s | |T1008:0|t %s", "icons")
+end)
+
+-- (1.31.66) your channel (FFT.OnChannel): Volley's waves 1.0, 1.9, 2.9 s after its cast
+Test("icons: your channel's hits while it runs have its icon; after it stops, none; its school learned by votes", function()
+    NewGame()
+    SIM.spells[14295] = {name = "Volley", harmful = true, icon = 1010}
+    ForeverFloatingTextDB.spellSchools = {["Flame Shock"] = 64} -- arcane is yours to deal
+    local function Wave(unit) Line("SPELL_DAMAGE"); Hit(unit, 64) end
+    local function Channel(t)
+        At(t, function() Cast(14295); SIM.Fire("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-ch", 14295) end)
+        At(t + 2.9, function() Wave("nameplate2") end) -- out of its cast's flight window: only the channel
+        At(t + 3.9, function() SIM.Fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-ch", 14295) end)
+    end
+    Channel(1); Channel(11); Channel(21) -- three votes: learned
+    Channel(31)
+    At(37, function() Wave("nameplate2") end) -- after it stopped
+    Run(38)
+    Eq(ForeverFloatingTextDB.spellSchools["Volley"], 64, "its school, from its channels")
+    Eq(#Decisions("show"), 5, "all shown")
+    Eq(ShownFmts(), "nil | nil | nil | |T1010:0|t %s | nil", "its icon once its school is known, while it runs")
 end)
 
 -- "Bigger Rock to the Face": a weapon's proc, physical, that only ticks. Unlearned, it stood for

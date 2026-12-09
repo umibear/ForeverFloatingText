@@ -107,6 +107,7 @@ FFT.DEFAULTS = {
     minAmount = 0,         -- hide your damage and heal numbers below this (0 = off)
     critSound = "none",    -- a SOUNDKIT key, or "none"
     showIncomingMisses = true,
+    showPetIncoming = true, -- (1.31.66) damage your pet takes, at the incoming position (Incoming.lua)
     incomingSchoolColors = false,
     incomingX = -220,      -- (1.31.5) the author's places, rounded: incoming, damage, procs, loot
     incomingY = -30,
@@ -3622,6 +3623,29 @@ FFT.PLACED_LATE = 0.12    -- and this late
 FFT.PLACED_WATCH = 60     -- seconds after a placed cast its beat is looked at
 FFT.placedSeen = {}       -- spell name -> the period one cast showed (learned when another agrees)
 
+-- (1.31.66) Your channel: a channeled spell's hits come while it runs, not in its cast's moment
+-- (Volley: its waves 1.0, 1.9, 2.9 s after its cast on every mob in it, the hunter's 2026-12-08
+-- 17:35 log and its game file; in his two recordings 35 of 36 shown, none with its icon). UNIT_SPELLCAST_CHANNEL_
+-- START / _STOP for you (UnitDocumentation.lua: the same SecretWhenUnitSpellCastRestricted as
+-- UNIT_SPELLCAST_SUCCEEDED, which is read for your casts). A hit of yours from just after its start
+-- to CHANNEL_AFTER past its stop, of its learned school, counts as it (FFT.IconFor). Its school
+-- not learned yet: the hit could be it (no icon), and when nothing else of yours explains it, a
+-- vote for that school (one a channel, FFT.VoteSchool).
+FFT.CHANNEL_AFTER = 0.3
+function FFT.OnChannel(started, spellID)
+    spellID = Plain(spellID)
+    local now = GetTime()
+    if started then
+        local name = spellID and Plain(C_Spell.GetSpellName(spellID))
+        if type(name) ~= "string" then FFT.channel = nil; return end
+        FFT.channel = {t = now, spell = spellID, name = name}
+        Log("your channel %s started (id %d)", name, spellID)
+    elseif FFT.channel and not FFT.channel.stop then
+        FFT.channel.stop = now
+        Log("your channel %s stopped", FFT.channel.name)
+    end
+end
+
 function FFT.NoteUntargeted(t, spell, name)
     local u = FFT.untargeted
     u[#u + 1] = {t = t, spell = spell, name = name}
@@ -3783,6 +3807,12 @@ function FFT.IconFor(p, m)
             end
         end
     end
+    -- (1.31.66) your channel running (FFT.OnChannel)
+    local ch, chUnknown = FFT.channel, false
+    if ch and school and now > ch.t + SAME_FRAME and (not ch.stop or now <= ch.stop + FFT.CHANNEL_AFTER) then
+        local known = SpellSchool(ch.name)
+        if known == nil then chUnknown = true elseif known == school then Add(ch.spell, ch.name) end
+    end
     -- (1.31.64) your casts at no mob in the hit's moment (Fire Nova); a totem's pulse on its beat
     src = "a cast at no mob"
     for _, u in ipairs(FFT.untargeted) do
@@ -3799,6 +3829,10 @@ function FFT.IconFor(p, m)
     if school and not FFT.AfterSwing(p) then
         if n == 0 then FFT.LearnPlaced(now, school) end
         FFT.PlacedCandidates(now, school, Add)
+    end
+    if chUnknown then
+        if n == 0 then FFT.VoteSchool(ch, school, "a hit during its channel") end
+        src = "your channel"; Add(nil, ch.name)
     end
     if n > 1 and logging then Log("  no icon: %s", table.concat(why, ", ")) end
     if n == 1 then FFT.SetIcon(hit, spell, name) end
@@ -4569,6 +4603,7 @@ function FFT:OnUnitCombat(unit, action, flag, amount, school)
         if Plain(action) == "ENERGIZE" then return self:OnPowerGain(flag, amount) end
         return self:OnIncoming(action, flag, amount, school)
     end
+    if unit == "pet" then return self:OnIncoming(action, flag, amount, school, true) end -- (1.31.66)
     if IsSecret(unit) then return end
     local plate
     if unit == "target" then
@@ -4892,6 +4927,9 @@ events:RegisterEvent("PLAYER_TARGET_CHANGED") -- (1.30.0) FFT.TargetPseudo
 events:RegisterEvent("COMBAT_TEXT_UPDATE")
 events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 events:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")
+-- (1.31.66) your channel (Volley, Mind Flay): its hits' icon (FFT.OnChannel)
+events:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", "player")
+events:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player")
 
 -- Your minions' casts come for their own units (nameplateN, pet), so this listens to all units
 local minionEvents = CreateFrame("Frame")
@@ -5012,6 +5050,8 @@ events:SetScript("OnEvent", function(_, event, ...)
         FFT:ClogStart()
         C_Timer.After(5, function() FFT:ClogStart() end)
         if InCombatLockdown and InCombatLockdown() then FFT:ClogFight(true) end -- a /reload in a fight
+    elseif event == "UNIT_SPELLCAST_CHANNEL_START" or event == "UNIT_SPELLCAST_CHANNEL_STOP" then
+        if db and db.enabled then FFT.OnChannel(event == "UNIT_SPELLCAST_CHANNEL_START", select(3, ...)) end
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         -- (1.31.44) with "Enable" off your casts, swings and the mobs' threat are no longer
         -- followed: before, all their work was done and only the number at its end not shown
