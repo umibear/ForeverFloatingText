@@ -168,17 +168,34 @@ end)
 ------------------------------------------------------------------------
 local DISPEL_TEXT = {purge = "Purged", cleanse = "Cleansed", steal = "Stolen", dispelFailed = "Dispel failed",
     broke = "Broke crowd control"}
-local lastCast = {t = -100}
+local lastCasts = {} -- your last few casts, newest last: {t, id, name}
 local dispelShownAt = {}
+-- (1.31.63) The spell is the one cast in the line's own frame, else your last in the second before.
+-- The line can come before its cast's UNIT_SPELLCAST_SUCCEEDED in that frame (the author's
+-- 2026-11-22 08:58 log: each of his 5 Cure Disease lines "no cast of yours just before", a Cure
+-- Poison's "after your Stolen Power"; the game's file has SPELL_DISPEL before SPELL_CAST_SUCCESS),
+-- so it's decided a frame later.
+local function DispelCast(at)
+    local before
+    for i = #lastCasts, 1, -1 do
+        local c = lastCasts[i]
+        if math.abs(c.t - at) <= 0.002 then return c end
+        if not before and c.t < at and at - c.t <= 1.0 then before = c end
+    end
+    return before
+end
 function FFT:OnDispelLine(kind)
     local db = self.db
     if not (db and db.enabled and db.showDispels and DISPEL_TEXT[kind]) then return end
     local now = GetTime()
     if dispelShownAt[kind] and now - dispelShownAt[kind] < 0.05 then return end -- one per moment (Purge took two)
     dispelShownAt[kind] = now
-    local icon = now - lastCast.t <= 1.0 and FFT.SpellIconText(lastCast.id) or ""
-    Log("your %s line (%s)", kind, lastCast.name and now - lastCast.t <= 1.0 and ("after your " .. lastCast.name) or "no cast of yours just before")
-    Alert(icon .. DISPEL_TEXT[kind], kind == "broke" and "colorCrowdControl" or "colorDispel")
+    if FFT.NoteDispelLine then FFT.NoteDispelLine(now) end -- (1.31.63) a cure isn't a heal over time (Heals.lua)
+    C_Timer.After(0, function()
+        local c = DispelCast(now)
+        Log("your %s line (%s)", kind, c and ("after your " .. c.name) or "no cast of yours just before")
+        Alert((c and FFT.SpellIconText(c.id) or "") .. DISPEL_TEXT[kind], kind == "broke" and "colorCrowdControl" or "colorDispel")
+    end)
 end
 
 ------------------------------------------------------------------------
@@ -246,7 +263,8 @@ end
 local function OnSpellCast(id)
     local name = Plain(C_Spell.GetSpellName(id))
     if type(name) ~= "string" then return end
-    lastCast = {t = GetTime(), id = id, name = name}
+    lastCasts[#lastCasts + 1] = {t = GetTime(), id = id, name = name}
+    if #lastCasts > 8 then table.remove(lastCasts, 1) end
     watched[id] = nil -- cast again: it was ready; its new cooldown is looked at below
     local db = FFT.db
     if not (db and db.enabled and db.showCooldowns) then return end
@@ -304,7 +322,7 @@ if hooksecurefunc then
     end
 end
 
--- (1.31.44) your casts: for cooldowns, and for the spell a dispel line came after (lastCast)
+-- (1.31.44) your casts: for cooldowns, and for the spell of a dispel line (lastCasts)
 local cooldowns = CreateFrame("Frame")
 FFT.ListenWhile(cooldowns, {{"UNIT_SPELLCAST_SUCCEEDED", "player"}}, function(db)
     return db.enabled and (db.showCooldowns or db.showDispels)

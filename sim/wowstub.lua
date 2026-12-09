@@ -352,6 +352,7 @@ C_Spell = {}
 function C_Spell.GetSpellName(x) local s = Spell(x); return s and s.name end
 function C_Spell.IsSpellHarmful(x) local s = Spell(x); return s and s.harmful or false end
 function C_Spell.IsSpellHelpful(x) local s = Spell(x); return s and s.helpful or false end
+function C_Spell.GetSpellTexture(x) local s = Spell(x); return s and s.icon end -- a test gives a spell its icon
 
 ------------------------------------------------------------------------
 -- Settings, sounds, odds and ends

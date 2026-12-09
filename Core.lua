@@ -96,6 +96,7 @@ FFT.DEFAULTS = {
     cooldownMin5 = false,  -- set once a saved 10 (the old default) became 5
     showExperience = true, showHonor = true, showReputation = true, showSkills = true, showCurrency = true,
     showIcons = true,      -- an icon before procs and notices whose spell or item is known
+    damageIcons = true,    -- (1.31.62) an icon before your damage numbers whose spell is known (FFT.DamageIcon)
     procFont = "Fonts\\FRIZQT__.TTF",
     procOutline = "OUTLINE",
     procSize = 22,
@@ -779,8 +780,39 @@ local function HitOpts(hit, opts)
         opts = opts or {}
         opts.fmt, opts.args = COMBAT_TEXT_BLOCK_REDUCED, {hit.text} -- takes a hidden amount too
     end
+    local icon = FFT.DamageIcon(hit)
+    if icon then
+        opts = opts or {}
+        if opts.fmt then opts.fmt = icon .. opts.fmt
+        else opts.fmt, opts.args = icon .. "%s", {hit.text} end -- SetFormattedText takes a hidden amount
+    end
     return opts
 end
+
+-- (1.31.62) The spell a number of yours is from, where the match itself names it (FFT.SetIcon at
+-- each match: your swing, your shot, your cast in the hit's frame or still on its way, your
+-- totem's or pet's attack, a tick on your DoT's beat), as an icon before it ("|T<file>:0|t").
+-- C_Spell.GetSpellTexture has no secrecy flag (SpellDocumentation.lua, Forever's API docs); it
+-- returns nothing for a spell not found.
+FFT.AUTO_ATTACK = 6603 -- AUTO_ATTACK_SPELL_ID in Blizzard's own UI code (MainActionBarFrame.lua)
+-- (1.31.63) Windfury's attacks, by the way they come (ClogHit, ClogDecide). The game's files of the
+-- author's recordings name only these: SPELL_DAMAGE "Windfury Weapon" 439440, and "Windfury Totem"
+-- 10608 (rank 2) or 10610 (rank 3); one icon for the totem's.
+FFT.WF_WEAPON, FFT.WF_TOTEM = 439440, 10610
+function FFT.SetIcon(hit, spell, name)
+    if spell == nil then return end
+    hit.icon = spell
+    hit.iconName = name or Plain(C_Spell.GetSpellName(spell)) or tostring(spell)
+end
+function FFT.DamageIcon(hit)
+    if not (db.damageIcons and hit.icon) or not (C_Spell and C_Spell.GetSpellTexture) then return nil end
+    local ok, texture = pcall(C_Spell.GetSpellTexture, hit.icon)
+    texture = ok and Plain(texture)
+    if type(texture) ~= "number" and type(texture) ~= "string" then return nil end
+    return ("|T%s:0|t "):format(tostring(texture))
+end
+-- the log's mention of it: replays and the game's file then say whether it was that spell's hit
+function FFT.IconNote(hit) return hit.icon and ("; icon " .. hit.iconName) or "" end
 
 -- A physical hit's color once it is known what it was: BuildHit picks it as the hit comes, before
 -- anyone knows whose it is (the auto-attack color unless a cast of yours finished in the last
@@ -805,7 +837,7 @@ end
 
 -- who: "pet" when only your pet's threat vouched for it
 local function ShowHit(plate, hit, why, who)
-    Log("  show %s (%s%s)%s", S(hit.text), why, who == "pet" and ", pet" or "", FFT.Which(hit))
+    Log("  show %s (%s%s%s)%s", S(hit.text), why, who == "pet" and ", pet" or "", FFT.IconNote(hit), FFT.Which(hit))
     if hit.crit then FFT.critAt[plate] = GetTime() end -- (1.31.11) Flurry may start (SWING_QUICK.ExtraFit)
     local st = plates[plate]
     if st then st.lastMine = GetTime() end
@@ -1436,7 +1468,7 @@ function FFT:OnOwnCast(spellID, castGUID)
     local at = plate and plates[plate]
     Log("your cast %s%s", name, at and at.unit and (" at " .. at.unit) or "") -- (1.28.0) the target, for replays
     FFT:NoteOwnAction()
-    ownCasts[#ownCasts + 1] = {t = now, name = name, plate = plate, sent = sent}
+    ownCasts[#ownCasts + 1] = {t = now, name = name, plate = plate, sent = sent, spell = spellID} -- (1.31.62) spell: its icon (not `id`: ClogDecide tells minion casts by that)
     ownCasts[#ownCasts].guid, ownCasts[#ownCasts].epoch = FFT.TargetMark() -- (1.31.22) whom it was at (FFT.Adopt)
     while ownCasts[1] and now - ownCasts[1].t > FLIGHT_WINDOW + 1 do table.remove(ownCasts, 1) end
     -- any of your spells on a mob may tick on it (Flame Shock, Rend...): a recast starts over
@@ -1445,7 +1477,7 @@ function FFT:OnOwnCast(spellID, castGUID)
         -- a recast keeps the previous cast's ticks (its last tick can land with the recast)
         local prev = dots[plate][name]
         if prev then dots[plate][name .. "#prev"] = prev end
-        dots[plate][name] = {name = name, t0 = now, used = {}, times = {}, bySchool = {}}
+        dots[plate][name] = {name = name, t0 = now, used = {}, times = {}, bySchool = {}, spell = spellID}
     end
 end
 
@@ -2221,6 +2253,7 @@ local function MatchRest(plate, hit, now)
         local f = FlightFor(plate, school, now)
         if f then
             f.landed = true
+            FFT.SetIcon(hit, f.spell, f.name) -- (1.31.62) the fallback names it
             return ShowHit(plate, hit, ("your %s, %.1fs in flight"):format(f.name, now - f.t))
         end
     end
@@ -2229,7 +2262,7 @@ local function MatchRest(plate, hit, now)
     -- real hit then was taken as the tick. Ticks further off the beat are checked after.
     if not hit.miss then
         local name, k = DotFor(plate, school, now, DOT_ON_BEAT, v2)
-        if name then return ShowHit(plate, hit, ("your %s tick %d"):format(name, k)) end
+        if name then FFT.SetIcon(hit, (dots[plate][name] or {}).spell, name); return ShowHit(plate, hit, ("your %s tick %d"):format(name, k)) end
     end
     -- before the flight votes, so your totem's hits don't teach your flying spells a school
     local m, dt = MinionFor(plate, hit, now)
@@ -2239,6 +2272,7 @@ local function MatchRest(plate, hit, now)
             Log("  drop %s (your %s, but pets are off)", S(hit.text), m.name)
             return
         end
+        FFT.SetIcon(hit, m.id)
         -- totems and guardians show in their spell's school color (the author's choice, 1.14.3); your
         -- pet keeps the pet color, as its other hits do
         return ShowHit(plate, hit, ("your %s (%s), %.2fs after its cast%s"):format(m.name, m.unit, dt,
@@ -2247,7 +2281,7 @@ local function MatchRest(plate, hit, now)
     if school and school ~= 1 then VoteFlight(plate, school, now) end
     if not hit.miss and not v2 then
         local name, k = DotFor(plate, school, now)
-        if name then return ShowHit(plate, hit, ("your %s tick %d"):format(name, k)) end
+        if name then FFT.SetIcon(hit, (dots[plate][name] or {}).spell, name); return ShowHit(plate, hit, ("your %s tick %d"):format(name, k)) end
         VoteMinion(plate, hit, now)
         -- not known yet: maybe it's teaching one of your DoTs its beat
         local learned = school and LearnDot(plate, hit, now, true)
@@ -3197,7 +3231,7 @@ local function ShowClogHit(p, why, who)
         ax, ay = FFT:SpotAnchor("damage")
         key, where = "damage", "shown at the damage position"
     end
-    Log("  show %s (%s; its nameplate went away, %s)%s", S(p.hit.text), why, where, FFT.Which(p.hit))
+    Log("  show %s (%s; its nameplate went away, %s%s)%s", S(p.hit.text), why, where, FFT.IconNote(p.hit), FFT.Which(p.hit))
     if FFT:TooSmall(p.hit.amount) then return end
     local color = p.hit.color
     if who == "pet" and db.schoolColors and not p.hit.miss then color = Color("colorPet") end
@@ -3534,6 +3568,83 @@ function SWING_QUICK.NotAfterLine(p, m)
     return true
 end
 
+-- (1.31.62) The spell a hit decided yours by a line of yours is from, for its icon (FFT.SetIcon):
+-- only when one thing of yours can have made it. Each counts: a cast of yours at its mob in its
+-- frame (an instant spell's hit comes in its cast's frame) or still on its way, a tick of your DoT
+-- on its learned beat, your totem's or pet's attack of its school, a totem's cast line with no
+-- totem plate (dungeons). Schools as learned; one not learned yet counts as could-be. A spell of
+-- another school than the hit's doesn't. Two of them, or none: no icon. Asked before the match
+-- marks what it used, as an earlier hit's marks still count. m: the line it took (a damage
+-- shield's, or a melee line: no icon).
+function FFT.IconFor(p, m)
+    if m and (m.shield or IsMelee(m)) then return end
+    local hit, now, plate = p.hit, p.now, p.plate
+    local school = (not hit.miss) and hit.school or nil
+    local n, spell, name, seen = 0, nil, nil, {}
+    local function Add(s, nm)
+        if s == nil then n = n + 2; return end -- something of yours, spell unknown
+        if not seen[s] then seen[s] = true; n = n + 1; spell, name = s, nm end
+    end
+    -- a spell whose school isn't learned can be the hit but isn't named by it: the weapon proc
+    -- "Bigger Rock to the Face" only ticks, never learns one, and alone took Magma Totem's numbers'
+    -- icon (replays of the 2026-11 dungeon logs against the game's files)
+    for _, c in ipairs(ownCasts) do
+        local dt = now - c.t
+        local known = SpellSchool(c.name)
+        if c.plate == plate and not (school and known and known ~= school)
+            and (math.abs(dt) <= SAME_FRAME or (dt > SAME_FRAME and dt <= FLIGHT_WINDOW and not c.landed)) then
+            if school and not known then Add(nil) else Add(c.spell, c.name) end
+        end
+    end
+    for _, c in ipairs(minionCasts) do
+        local dt = now - c.t
+        local ms = MinionSchool(c.id)
+        if dt >= -SAME_FRAME and dt <= 1.5 and not (school and ms and ms ~= school) then
+            if school and not ms then Add(nil) else Add(c.id) end
+        end
+    end
+    if school and IsMinionSchool(school) and MinionCastLine(now) then Add(nil) end
+    if school then
+        for _, d in pairs(dots[plate] or {}) do
+            local info = DotInfo(d.name)
+            local age = now - d.t0
+            if info and info.school == school and age <= DOT_WATCH then
+                local k = math.floor(age / info.period + 0.5)
+                if k >= 1 and k <= info.ticks and math.abs(age - k * info.period) <= DOT_TOLERANCE then Add(d.spell, d.name) end
+            end
+        end
+    end
+    if n == 1 then FFT.SetIcon(hit, spell, name) end
+end
+
+-- (1.31.62) A swing's icon: Auto Attack; a ranged swing's, the one shot cast in its frame (the
+-- hunter's 2026-11-10 21:15 log: "your cast Auto Shot" with each shot). A Windfury Totem's extra
+-- swing gets none: its rank 3 makes the attack a "Windfury Totem" hit of its own (Alerts.lua).
+function FFT.SwingIcon(hit, sw)
+    if sw.extraOf then return end
+    if not sw.ranged then return FFT.SetIcon(hit, FFT.AUTO_ATTACK) end
+    local found
+    for _, c in ipairs(ownCasts) do
+        if math.abs(c.t - sw.t) <= SAME_FRAME then
+            if found then return end
+            found = c
+        end
+    end
+    if found then FFT.SetIcon(hit, found.spell, found.name) end
+end
+
+-- (1.31.63) Windfury's hit with its line in its own frame (SWING_QUICK.TotemHit): Windfury Totem's
+-- attack, unless a killing blow of yours came with it: the enchant's attack that kills comes the
+-- same way (its number with its line). The 11 replays scored against the game's files, 2026-12-09:
+-- 360 such hits of his "Windfury Totem", 39 "Windfury Weapon"; every enchant attack taken a slot
+-- after its line (ClogHit) was the enchant's.
+function FFT.TotemIcon(p)
+    for _, x in ipairs(clogMsgs) do
+        if x.kind == "kill" and x.t >= p.now - SAME_FRAME and x.t <= p.now + CLOG_WINDOW then return end
+    end
+    FFT.SetIcon(p.hit, FFT.WF_TOTEM)
+end
+
 local function ClogDecide(p)
     local lonely = p.alone and LinesInMoment(p.now, p.hit, p.plate) == 1
     local m, air = ClogFind(p.now, p.hit, p.plate)
@@ -3562,6 +3673,7 @@ local function ClogDecide(p)
     if m and not air and SWING_QUICK.NotAfterLine(p, m) then m = nil end
     if m then
         m.used = true
+        FFT.IconFor(p, m) -- (1.31.62) before the marks below: what it used must still count
         local school = (not p.hit.miss) and p.hit.school or nil
         local totem = false
         -- one hit and one line alone in their moment: that color stood for this school
@@ -3590,7 +3702,11 @@ local function ClogDecide(p)
             MarkLanded(school, p.now, minionsOwn)
             LearnFromLine(p.plate, p.hit, p.now, m) -- (1.21.0) facts for the fallback
         end
-        if totem then FFT.Recolor(p.hit, false) end -- (1.31.19) Windfury's: the physical color
+        if totem then -- Windfury's: the physical color (1.31.19)
+            FFT.Recolor(p.hit, false)
+            p.hit.icon = nil
+            FFT.TotemIcon(p)
+        end
         ShowClogHit(p, ("your Combat Log line, %+.3fs%s"):format(m.t - p.now,
             air and (", while your " .. (air.name or "spell") .. " was on its way") or ""))
         if totem then
@@ -3602,6 +3718,7 @@ local function ClogDecide(p)
     -- (1.31.16) outside a group: your spell on its way to this mob whose school isn't learned yet
     local um, uc = FFT.UnlearnedFlight(p)
     if um then
+        FFT.IconFor(p, um)
         um.used, uc.landed = true, true
         FFT.VoteSchool(uc, p.hit.school, "its line before its hit, outside a group")
         return ShowClogHit(p, ("your Combat Log line, %+.3fs, while your %s was on its way (its school not learned yet)")
@@ -3610,6 +3727,7 @@ local function ClogDecide(p)
     -- (1.31.31) outside a group: your physical spell on its way to this mob, its line just before
     local pm, pc = FFT.PhysicalFlight(p)
     if pm then
+        FFT.IconFor(p, pm)
         pm.used, pc.landed = true, true
         return ShowClogHit(p, ("your Combat Log line, %+.3fs, while your %s was on its way"):format(pm.t - p.now,
             pc.name or "shot"))
@@ -3619,11 +3737,13 @@ local function ClogDecide(p)
     local fm, sw = SwingFrameLine(p.plate, p.hit, p.now)
     if fm then
         fm.used = true
+        FFT.SwingIcon(p.hit, sw)
         return ShowClogHit(p, ("your Combat Log line from your shot %.2fs before"):format(p.now - sw.t))
     end
     local om, who = OrphanSwingLine(p.plate, p.st and p.st.unit, p.hit, p.now)
     if om then
         om.used = true
+        if who ~= "pet" then FFT.SetIcon(p.hit, FFT.AUTO_ATTACK) end -- your extra attack: a swing
         local why = ("%s, its melee line %.2fs before"):format(who == "pet" and "your pet's swing" or
             "your extra attack", p.now - om.t)
         if who == "pet" and not db.showPet then return Log("  drop %s (%s, but pets are off)", S(p.hit.text), why) end
@@ -3634,6 +3754,7 @@ local function ClogDecide(p)
     -- (Heals.lua ByCombatLog): a heal's line may come just after the heal.
     local ksw, kd = SWING_QUICK.AfterKill(p)
     if ksw then
+        FFT.SwingIcon(p.hit, ksw)
         FFT.Recolor(p.hit, true)
         return ShowClogHit(p, ("your %s, its number %.2fs after your killing blow"):format(
             ksw.extraOf and "extra swing (Windfury Totem)" or "swing", kd))
@@ -3763,6 +3884,7 @@ local function ResolveSwing(sw)
     for _, cand in ipairs(sw.cands) do
         if cand == best then
             FFT.Recolor(cand.hit, true) -- (1.31.19) a swing's: the auto-attack color
+            FFT.SwingIcon(cand.hit, sw)
             ShowClogHit(cand, ("your %s, %.2fs after it%s"):format(
                 sw.extraOf and "extra swing (Windfury Totem)" or "swing", cand.d,
                 sw.afterCast and (", later as your " .. sw.afterCast .. " came with it") or ""))
@@ -4178,6 +4300,7 @@ local function ClogHit(plate, hit, now)
             if FFT.OnWindfury then FFT:OnWindfury() end
         end
         FFT.Recolor(hit, false) -- (1.31.19) Windfury's attacks: the physical color
+        FFT.SetIcon(hit, FFT.WF_WEAPON) -- (1.31.63) a slot after its proc's line: the enchant's (FFT.WF_WEAPON)
         return ShowHit(plate, hit, ("your extra attack (Windfury), its line %.2fs before%s"):format(now - xm.t,
             from == "swing" and (", %.2fs after your %s"):format(now - of.t, of.name or "swing") or ""))
     end
@@ -4205,6 +4328,7 @@ local function MatchByOwnActions(plate, hit, now, isTarget)
         c.landed = true
         c.claimed = c.claimed or {}
         c.claimed[plate] = true
+        FFT.SetIcon(hit, c.spell, c.name)
         return ShowHit(plate, hit, "your " .. c.name)
     end
     if hit.school == 1 then

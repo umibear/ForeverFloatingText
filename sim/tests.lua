@@ -704,9 +704,127 @@ Test("with more heals than lines, someone of your group goes before a unit with 
     Eq(Shown("damage")[1].args[2], "Friend", "the groupmate's")
 end)
 
+-- (1.31.63) icons on your heals (Heals.lua, HealIcon); the author's 2026-11-27 healer log
+local function CastOn(id, target)
+    G.castN = G.castN + 1
+    local guid = "Cast-3-0-0-" .. id .. "-" .. G.castN
+    SIM.Fire("UNIT_SPELLCAST_SENT", "player", target, guid, id)
+    SIM.Fire("UNIT_SPELLCAST_SUCCEEDED", "player", guid, id)
+end
+local function HealFmts()
+    local out = {}
+    for _, s in ipairs(Shown("damage")) do out[#out + 1] = tostring(s.fmt) end
+    return table.concat(out, " | ")
+end
+local function TwoFriends()
+    SIM.inGroup = true
+    SIM.AddUnit("party1", {guid = "Player-1-000A", name = "Friend"})
+    SIM.AddUnit("party2", {guid = "Player-1-000B", name = "Other"})
+end
+
+Test("heal icons: a heal's in its cast's frame on its target, Chain Heal's jumps on anyone; none on another", function()
+    NewGame()
+    TwoFriends()
+    SIM.spells[331] = {name = "Healing Wave", helpful = true, icon = 2001}
+    SIM.spells[1064] = {name = "Chain Heal", helpful = true, icon = 2002}
+    At(1, function() CastOn(331, "Friend"); Line("SPELL_HEAL"); HealOn("party1", 500) end)
+    At(3, function() CastOn(1064, "Friend"); Line("SPELL_HEAL"); Line("SPELL_HEAL"); HealOn("party1", 400); HealOn("party2", 200) end)
+    At(5, function() CastOn(331, "Friend"); Line("SPELL_HEAL"); HealOn("party2", 300) end) -- its line, on another
+    At(7, function() Line("SPELL_HEAL"); HealOn("party1", 100) end)                       -- no cast of yours
+    Run(8)
+    Eq(HealFmts(), "|T2001:0|t +%s %s | |T2002:0|t +%s %s | |T2002:0|t +%s %s | +%s %s | +%s %s", "icons")
+end)
+
+Test("heal icons: a tick on its spell's beat, learned from two casts; off the beat or a second on it, none", function()
+    NewGame()
+    TwoFriends()
+    SIM.spells[61295] = {name = "Riptide", helpful = true, icon = 2003}
+    local function Tick(unit) Line("SPELL_PERIODIC_HEAL"); HealOn(unit or "party1", 80) end
+    At(1, function() CastOn(61295, "Friend") end)
+    At(4, function() Tick() end); At(7, function() Tick() end)     -- the first cast: a period seen
+    At(10, function() CastOn(61295, "Friend") end)
+    At(13, function() Tick() end); At(16, function() Tick() end)   -- the second agrees: learned
+    At(20, function() CastOn(61295, "Friend") end)
+    At(23, function() Tick() end)
+    At(24, function() Tick() end)                                  -- a totem's, off the beat
+    At(25, function() Tick("party2") end)                          -- on someone it wasn't cast on
+    At(26, function() Tick() end)
+    At(26.05, function() Tick() end)                               -- a second tick on that beat
+    Run(28)
+    Eq(HealFmts(), "+%s %s | +%s %s | +%s %s | |T2003:0|t +%s %s | |T2003:0|t +%s %s | +%s %s | +%s %s"
+        .. " | |T2003:0|t +%s %s | +%s %s", "icons")
+    Ok(math.abs(ForeverFloatingTextDB.healTickers.Riptide - 3) < 0.01, "the period learned")
+end)
+
+-- the healer log: Healing Stream Totem's ticks (every 2 s, from the totem) on someone his Cure Disease had
+-- found nothing on took Cure Disease's icon before ticks had to keep a learned beat
+Test("heal icons: a totem's ticks on someone you cast a cure on: off the cure's beat, never learned", function()
+    NewGame()
+    TwoFriends()
+    SIM.spells[2870] = {name = "Cure Disease", helpful = true, icon = 2004}
+    At(1, function() CastOn(2870, "Friend") end)
+    At(11, function() CastOn(2870, "Friend") end)
+    for t = 1.7, 20, 2 do At(t, function() Line("SPELL_PERIODIC_HEAL"); HealOn("party1", 80) end) end
+    Run(21)
+    Eq(Count({HealFmts()}, "|T"), 0, "no icon")
+    Eq((ForeverFloatingTextDB.healTickers or {})["Cure Disease"], nil, "nothing learned")
+end)
+
+Test("heal icons: a cure that cured (its line in its frame) is never a tick's spell", function()
+    NewGame()
+    TwoFriends()
+    SIM.spells[2870] = {name = "Cure Disease", helpful = true, icon = 2004}
+    ForeverFloatingTextDB.healTickers = {["Cure Disease"] = 2} -- as if learned
+    At(1, function() Line("SPELL_DISPEL", "DEBUFF"); CastOn(2870, "Friend") end)
+    At(3, function() Line("SPELL_PERIODIC_HEAL"); HealOn("party1", 80) end)
+    At(5, function() CastOn(2870, "Friend") end)
+    At(7, function() Line("SPELL_PERIODIC_HEAL"); HealOn("party1", 80) end)
+    Run(8)
+    Eq(HealFmts(), "+%s %s | |T2004:0|t +%s %s", "none after the cure that cured; one after the one that didn't")
+end)
+
 ------------------------------------------------------------------------
 -- Your swings (timings: the author's logs, 2026-11-08 and 2026-11-09)
 ------------------------------------------------------------------------
+-- (1.31.62) icons before your numbers (FFT.IconFor, FFT.SwingIcon)
+local function ShownFmts()
+    local out = {}
+    for _, s in ipairs(G.shown) do if s.key ~= "alerts" then out[#out + 1] = tostring(s.fmt) end end
+    return table.concat(out, " | ")
+end
+
+Test("icons: Auto Attack on a swing, a Shock's in its frame; none when two could be it, or when off", function()
+    NewGame()
+    SIM.spells[6603] = {name = "Auto Attack", icon = 1001}
+    SIM.spells[8042].icon = 1002
+    SIM.spells[133].icon = 1003
+    ForeverFloatingTextDB.spellSchools = {["Earth Shock"] = 8}
+    At(1, function() Swing() end)
+    At(1.461, function() Hit() end)
+    At(3, function() Cast(8042); Line("SPELL_DAMAGE"); Hit("nameplate1", 8) end)
+    At(5, function() Cast(133) end) -- a Fireball on its way, its school not learned: could be it
+    At(5.5, function() Cast(8042); Line("SPELL_DAMAGE"); Hit("nameplate1", 8) end)
+    At(8, function() ForeverFloatingTextDB.damageIcons = false; Swing() end)
+    At(8.461, function() Hit() end)
+    Run(10)
+    Eq(#Decisions("show"), 4, "all four shown")
+    Eq(ShownFmts(), "|T1001:0|t %s | |T1002:0|t %s | nil | nil", "icons")
+    Eq(Count(Decisions("show"), "; icon Auto Attack)"), 2, "the log names the icon, also with it off")
+end)
+
+Test("icons: your DoT's tick on its learned beat has its spell's", function()
+    NewGame()
+    SIM.spells[8050] = {name = "Flame Shock", harmful = true, icon = 1004}
+    ForeverFloatingTextDB.spellSchools = {["Flame Shock"] = 4}
+    ForeverFloatingTextDB.dotPeriods = {["Flame Shock"] = {period = 3, ticks = 4, school = 4, exact = true}}
+    At(1, function() Cast(8050); Line("SPELL_DAMAGE"); Hit("nameplate1", 4) end)
+    At(4, function() Line("SPELL_PERIODIC_DAMAGE"); Hit("nameplate1", 4) end)
+    At(5.2, function() Line("SPELL_PERIODIC_DAMAGE"); Hit("nameplate1", 4) end) -- off its beat: not told
+    Run(6)
+    Eq(#Decisions("show"), 3, "all three shown")
+    Eq(ShownFmts(), "|T1004:0|t %s | |T1004:0|t %s | nil", "icons")
+end)
+
 Test("a swing's hit 0.461 s after it is yours; the log names the mob swung at", function()
     NewGame()
     At(1, function() Swing() end)
@@ -1237,6 +1355,17 @@ Test("your dispels and the crowd control you broke, from your own Combat Log lin
     Ok(f.filters[1].eventList.SPELL_DISPEL and not f.filters[1].eventList.SPELL_DISPEL_BUFF, "events by their own names")
     Ok(f.colors.eventColoring.SPELL_DISPEL_DEBUFF, "colored with the aura's type")
     Eq(Count(Decisions("show"), ""), 0, "no line taken for a hit")
+end)
+
+Test("a cure's line before its cast in their frame: \"Cleansed\" with the cure's icon, not the last spell's", function()
+    NewGame()
+    SIM.spells[2870] = {name = "Cure Disease", helpful = true, icon = 2004}
+    SIM.spells[403] = {name = "Lightning Bolt", harmful = true, icon = 2005}
+    At(1, function() Cast(403) end)
+    At(1.5, function() Line("SPELL_DISPEL", "DEBUFF"); CastOn(2870, "You") end) -- the line first (the 08:58 log)
+    At(3, function() Line("SPELL_DISPEL", "DEBUFF") end)                       -- no cast in the second before
+    Run(4)
+    Eq(AlertTexts(), "|T2004:0|t Cleansed | Cleansed", "the cure's, then none")
 end)
 
 Test("your target's emotes only", function()
@@ -3080,6 +3209,27 @@ Test("a Windfury attack that kills comes with its line: \"Windfury!\" once, with
     Eq(WindfuryAlerts(), 1, "one alert")
 end)
 
+-- (1.31.63) the game's files: the enchant's attacks "Windfury Weapon" 439440, the totem's "Windfury Totem" 10610
+Test("icons: Windfury Weapon's attacks a slot after their lines, the totem's with its line; none when it killed", function()
+    NewGame()
+    UnitClass = function() return "Shaman", "SHAMAN", 7 end
+    SIM.spells[6603] = {name = "Auto Attack", icon = 1001}
+    SIM.spells[439440] = {name = "Windfury Weapon", icon = 1005}
+    SIM.spells[10610] = {name = "Windfury Totem", icon = 1006}
+    At(1, function() Swing(3.60); Line("SPELL_DAMAGE"); Line("SPELL_DAMAGE") end) -- the enchant's proc
+    At(1.228, function() Hit() end)
+    At(1.504, function() Hit() end)
+    At(1.958, function() Hit() end)                                         -- the swing's own
+    At(5, function() Swing(3.60) end)
+    At(5.031, function() Line("SPELL_DAMAGE"); Hit() end)                    -- the totem's hit
+    At(5.464, function() Hit() end)
+    At(9, function() Swing(3.60) end)
+    At(9.043, function() Line("PARTY_KILL"); Line("SPELL_DAMAGE"); Hit() end) -- an attack that kills
+    Run(11)
+    Eq(#Decisions("show"), 6, "all shown")
+    Eq(ShownFmts(), "|T1005:0|t %s | |T1005:0|t %s | |T1001:0|t %s | |T1006:0|t %s | |T1001:0|t %s | nil", "icons")
+end)
+
 Test("no \"Windfury!\" for a spell's own hit a frame after its cast, a miss, a tick, another school or class", function()
     NewGame()
     UnitClass = function() return "Shaman", "SHAMAN", 7 end
@@ -3234,7 +3384,7 @@ Test("a flying spell with no school learned: its hit after its line is yours out
     SIM.inGroup = true
     Bolt(17)
     Run(20)
-    Eq(Count(Decisions("show"), "while your Fireball was on its way)"), 1, "in a group, shown once learned")
+    Eq(Count(Decisions("show"), "while your Fireball was on its way; icon Fireball)"), 1, "in a group, shown once learned")
 end)
 
 -- (1.31.31) a hunter's 2026-11-20 16:48 log (alone): Summon Hawk, learned physical, its line
@@ -3259,13 +3409,13 @@ Test("a physical spell on its way: its hit just after its line is yours outside 
     SIM.inGroup = false
     Hawk(5, 0.024); Hawk(9, 0.103)
     Run(12)
-    Eq(Count(Decisions("show"), "while your Summon Hawk was on its way)"), 2, "outside a group, shown")
+    Eq(Count(Decisions("show"), "while your Summon Hawk was on its way; icon Summon Hawk)"), 2, "outside a group, shown")
     Hawk(13, 0.3) -- long after its line
     At(17, function() Cast(1513) end)
     At(18, function() Line("SPELL_DAMAGE"); Line("SPELL_DAMAGE") end) -- two lines waiting
     At(18.05, function() Hit() end)
     Run(20)
-    Eq(Count(Decisions("show"), "while your Summon Hawk was on its way)"), 2, "0.3 s after its line, or with two lines: dropped")
+    Eq(Count(Decisions("show"), "while your Summon Hawk was on its way; icon Summon Hawk)"), 2, "0.3 s after its line, or with two lines: dropped")
     UnitClass = nil
 end)
 
@@ -3286,7 +3436,7 @@ Test("your pet's attack in its own frame doesn't land a spell of yours that is o
     At(2.1, function() Hit() end)
     Run(4)
     Eq(Count(Decisions("show"), "(your Combat Log line, +0.000s)"), 1, "the pet's Claw, by its line")
-    Eq(Count(Decisions("show"), "while your Summon Hawk was on its way)"), 1, "and the hawk's hit after it")
+    Eq(Count(Decisions("show"), "while your Summon Hawk was on its way)"), 1, "and the hawk's hit after it, no icon: the Claw could be it too")
     UnitClass = nil
 end)
 

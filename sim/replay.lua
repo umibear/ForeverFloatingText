@@ -16,6 +16,7 @@ function SIM.FrameOf(t) return t end
 
 local env = {}
 assert(load(SRC_log, "@log", "t", env))()
+local REPLAY_UNITS = env.REPLAY_UNITS -- (1.31.63) set by the 5th field of replay_run.lua's entry, below
 -- logs recorded before the rename (1.27.0) use the addon's old name, OwnCombatText
 local all = (env.ForeverFloatingTextLog or env.OwnCombatTextLog).lines
 local first, last
@@ -49,11 +50,23 @@ local ns = {}
 for _, n in ipairs({"Core_lua", "Filter_lua", "GameSettings_lua", "Spots_lua", "Heals_lua", "Incoming_lua", "Alerts_lua", "Procs_lua"}) do
     assert(load(_G["SRC_" .. n], "@" .. n))("ForeverFloatingText", ns)
 end
+-- (1.31.63) your dispels' notices too, with the heal recordings (their cures)
+if REPLAY_UNITS and SRC_Notices_lua then assert(load(SRC_Notices_lua, "@Notices.lua"))("ForeverFloatingText", ns) end
 local FFT = ns.FFT
 SIM.units.player = {guid = "Player-1-0001", name = "You"}
+-- (1.31.63) REPLAY_UNITS (optional): your group by token,
+-- {name, guid}, as the recording's casts name them ("cast Riptide on <name> (<guid>)"). With it,
+-- your helpful casts are sent at their target and heals on those units are replayed.
+if REPLAY_UNITS then
+    for token, u in pairs(REPLAY_UNITS) do
+        if token == "player" then SIM.units.player = u else SIM.AddUnit(token, u) end
+    end
+end
 
 -- spells by name (harmful ones are logged by name only)
 local ids, nextId = {}, 900000
+-- (1.31.63) Chain Heal is known by the name of its rank 1, 1064 (Heals.lua); the recording says "chain"
+SIM.spells[1064] = SIM.spells[1064] or {name = "Chain Heal", helpful = true}
 local function SpellId(name, id, harmful, helpful)
     if id then
         SIM.spells[id] = SIM.spells[id] or {name = name, harmful = harmful, helpful = helpful}
@@ -125,6 +138,7 @@ local noSentAt = {} -- spell name -> the timestamp of its last "came with no" li
 -- "DEC" lines at the end of the report say what was decided for each (to compare with the game's
 -- combat log file, which says whose each hit was)
 local origOf = {}
+local healsFired = {} -- (1.31.63) unit -> the heals replayed on it, in order: {t, orig}
 -- (1.31.31) a recording with a pet's casts in it: the pet is out from the start
 for i = first + 1, last do
     local petName = all[i]:match("^%d+%.%d+ your minion pet cast (.-)'s ")
@@ -185,7 +199,7 @@ for i = first + 1, last do
         end
         local noSent = rest:match("^your cast (.-) came with no UNIT_SPELLCAST_SENT")
         if noSent then noSentAt[noSent] = ts end
-        local id, castName, castAt
+        local id, castName, castAt, sentTarget
         local plainName, plainId = rest:match("^your cast (.-) %(id (%d+), not")
         if plainName then
             id, castName = SpellId(plainName, tonumber(plainId), false, false), plainName
@@ -197,8 +211,9 @@ for i = first + 1, last do
                 if n then harmName, castAt = n, u end
                 id, castName = SpellId(harmName, nil, true, false), harmName
             end
-            local helpName = rest:match("^cast (.-) on ")
+            local helpName, helpTarget = rest:match("^cast (.-) on (.-) %(")
             if helpName then id, castName = SpellId(helpName, nil, false, true), helpName end
+            if helpName and REPLAY_UNITS and helpTarget ~= "false" and helpTarget ~= "nil" then sentTarget = helpTarget end
         end
         if id then
             local sent = not (triggered[castName] or noSentAt[castName] == ts)
@@ -206,7 +221,7 @@ for i = first + 1, last do
                 if castAt then Plate(castAt); SIM.target = castAt end
                 castN = castN + 1
                 local guid = "Cast-3-0-0-" .. id .. "-" .. castN
-                if sent then SIM.Fire("UNIT_SPELLCAST_SENT", "player", "", guid, id) end
+                if sent then SIM.Fire("UNIT_SPELLCAST_SENT", "player", sentTarget or "", guid, id) end
                 SIM.Fire("UNIT_SPELLCAST_SUCCEEDED", "player", guid, id)
             end)
         end
@@ -220,6 +235,18 @@ for i = first + 1, last do
                 origOf[k] = origOf[k] or {}
                 table.insert(origOf[k], ts)
                 SIM.Fire("UNIT_COMBAT", unit, action, flag, SIM.Secret(action == "WOUND" and 100 or 0), tonumber(school))
+            end)
+        end
+        -- (1.31.63) heals on your group (REPLAY_UNITS) and on nameplates: "party1 heal <secret> CRITICAL: yours ..."
+        local hUnit, hFlag, hWhy = rest:match("^(%w+) heal <secret> ([%u_]*): (.*)$")
+        if hUnit and REPLAY_UNITS and (SIM.units[hUnit] or hUnit == "player" or hUnit:find("^nameplate")) then
+            At(function()
+                if hUnit:find("^nameplate") and not SIM.units[hUnit] then
+                    SIM.AddUnit(hUnit, {guid = "Creature-0-1-1-1-1-" .. hUnit, name = hUnit, enemy = hWhy:find("you can attack", 1, true) ~= nil})
+                end
+                healsFired[hUnit] = healsFired[hUnit] or {}
+                table.insert(healsFired[hUnit], {t = GetTime(), orig = ts})
+                SIM.Fire("UNIT_COMBAT", hUnit, "HEAL", hFlag, SIM.Secret(1), 8)
             end)
         end
         local pAction, pFlag, pSchool = rest:match("^player (%u+) ([%u_]*) ?<secret> school (%d+)$")
@@ -248,6 +275,17 @@ if REPLAY_DECISIONS then
         local dec, rest, key, kind = l:match("^%d+%.%d+   (%a+) (.-) %[(nameplate%d+ [%d.]+) ?([^%]]*)%]$")
         local orig = key and origOf[key] and table.remove(origOf[key], 1)
         if orig then out[#out + 1] = ("DEC\t%s\t%s\t%s\t%s\t%s"):format(dec, key:match("^%S+"), orig, rest, kind) end
+    end
+end
+if REPLAY_DECISIONS and REPLAY_UNITS then
+    -- (1.31.63) "HEAL\t<time in the recording>\t<unit>\t<decision>": each replayed heal's, matched by
+    -- unit and order (a heal is decided a frame or two after it came)
+    for _, l in ipairs(ForeverFloatingTextLog.lines) do
+        local ts, unit, why = l:match("^(%d+%.%d+) (%w+) heal %S+ [%u_]*: (.*)$")
+        local fired = ts and healsFired[unit]
+        if fired and fired[1] and fired[1].t <= tonumber(ts) + 0.001 then
+            out[#out + 1] = ("HEAL\t%s\t%s\t%s"):format(table.remove(fired, 1).orig, unit, why)
+        end
     end
 end
 table.insert(out, 1, ("hits on mobs %d; in the log: shown %d, dropped %d; replayed now: shown %d, dropped %d")

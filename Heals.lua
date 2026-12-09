@@ -173,6 +173,122 @@ function FFT:OnCastSent(target, castGUID)
     end
 end
 
+------------------------------------------------------------------------
+-- (1.31.63) Spell icons on your heals: the damageIcons setting, as for your damage (Core.lua,
+-- FFT.SetIcon, FFT.DamageIcon).
+-- A heal line of yours (the filter's "heal" color) comes in its cast's own frame, Chain Heal's
+-- jumps too: the one helpful cast of yours in that frame is its spell.
+-- A tick's line ("hot") is a spell of yours cast on that unit when it lands on that spell's beat:
+-- a whole number of its periods after the cast (HOT_BEAT). The period is learned (db.healTickers,
+-- spell name -> seconds) from casts that were the only one on that unit in the last ICON_HOT_WINDOW s
+-- that neither healed at once nor cured: ticks one and two periods after the cast, the same period
+-- for two casts. Without the beat, ticks from something else took a spell's icon: the
+-- author's 2026-11-27 healer log, Healing Stream Totem's ticks (from the totem, every 2 s on the
+-- whole group) on someone his Cure Disease had found nothing to cure on took Cure Disease's.
+-- There every tick of his own is "Riptide", 3.000 s apart from its cast.
+------------------------------------------------------------------------
+local ICON_HOT_WINDOW = 30 -- seconds after its cast a spell may still tick (Riptide 15 s, Regrowth 21 s)
+local HOT_BEAT = 0.02      -- seconds a tick may be off its beat (Riptide's within 0.01 of 3.000 s; a totem's
+                           -- tick 0.033 s after one took its icon at 0.05)
+local HOT_LEARN = 0.05     -- the same while learning, from a period not yet sharpened
+local iconCasts = {}       -- your helpful casts of the last ICON_HOT_WINDOW s, newest last
+local dispelLines = {}     -- times of your dispel lines (Notices.lua): the cast in their frame cured
+local healTickerSeen = {}  -- spell name -> the period one cast of it showed (learned when another agrees)
+local function InFrame(a, b) return math.abs(a - b) <= 0.002 end -- one frame shares one GetTime()
+
+function FFT.NoteIconCast(c, now)
+    iconCasts[#iconCasts + 1] = c
+    while iconCasts[1] and now - iconCasts[1].t > ICON_HOT_WINDOW do table.remove(iconCasts, 1) end
+end
+
+function FFT.NoteDispelLine(t)
+    dispelLines[#dispelLines + 1] = t
+    while dispelLines[1] and t - dispelLines[1] > ICON_HOT_WINDOW do table.remove(dispelLines, 1) end
+end
+
+local function Cured(c)
+    for _, t in ipairs(dispelLines) do if InFrame(t, c.t) then return true end end
+    return false
+end
+
+-- the beat (1 = one period after the cast) a tick lands on, or nil
+local function Beat(off, period)
+    local k = math.floor(off / period + 0.5)
+    if k >= 1 and math.abs(off - k * period) <= HOT_BEAT then return k end
+end
+
+local function HealIcon(h, lineAt, kind)
+    -- two heals on one unit in one moment: either may have taken either line (none such among the
+    -- healer log's; its wrong ones came a frame or two apart: HOT_BEAT, one tick per beat)
+    if h.crowded then return end
+    if kind ~= "hot" then
+        local found, n = nil, 0
+        for _, c in ipairs(iconCasts) do
+            if InFrame(c.t, lineAt) then found, n = c, n + 1 end
+        end
+        if n == 1 then
+            found.direct = true
+            -- on its target (Chain Heal's jumps on anyone): a totem's tick on another unit with your
+            -- Healing Wave's line took its icon (the healer log, 518198.868)
+            if found.chain or not found.guid or found.guid == h.guid then FFT.SetIcon(h, found.spell, found.name) end
+        end
+        return
+    end
+    if not h.guid then return end
+    local tickers = db().healTickers or {}
+    db().healTickers = tickers
+    -- the newest cast of each spell on this unit
+    local newest, names = {}, 0
+    for i = #iconCasts, 1, -1 do
+        local c = iconCasts[i]
+        if c.guid == h.guid and c.t < lineAt and lineAt - c.t <= ICON_HOT_WINDOW
+            and not c.direct and not Cured(c) and not newest[c.name] then
+            newest[c.name] = c
+            names = names + 1
+        end
+    end
+    -- learning: the only such spell; a period with ticks one and two periods after its cast, the
+    -- same for two of its casts (a totem's ticks on that unit may come between)
+    local only = names == 1 and newest[next(newest)]
+    if only and not tickers[only.name] and not only.period and #(only.offs or {}) < 6 then
+        only.offs = only.offs or {}
+        local offs = only.offs
+        offs[#offs + 1] = lineAt - only.t
+        for _, p in ipairs(offs) do
+            for _, q in ipairs(offs) do
+                if p >= MIN_PERIOD and math.abs(q - 2 * p) <= HOT_LEARN and not only.period then only.period = p end
+            end
+        end
+        local seen = only.period and healTickerSeen[only.name]
+        if seen and math.abs(seen - only.period) <= HOT_LEARN then
+            tickers[only.name] = only.period
+            Log("  %s ticks every %.2fs: learned for its icon", only.name, only.period)
+        elseif only.period then
+            healTickerSeen[only.name] = only.period
+        end
+    end
+    local fit, beat
+    for name, c in pairs(newest) do
+        local k = tickers[name] and Beat(lineAt - c.t, tickers[name])
+        if k then
+            if fit then return end -- two spells' beats: either's
+            fit, beat = c, k
+        end
+    end
+    if not fit then return end
+    -- one tick per beat: a second on it (a totem's, a frame or two from the spell's own) isn't its
+    fit.beats = fit.beats or {}
+    if fit.beats[beat] then return end
+    fit.beats[beat] = true
+    FFT.SetIcon(h, fit.spell, fit.name)
+    -- each tick after the first sharpens the period: learned from first ticks it can be off by a
+    -- hundredth (Riptide's learned 3.01 s in the healer log), 0.05 s by its fifth tick, where a
+    -- totem's tick 0.10 s later then fit and its own didn't
+    local off = lineAt - fit.t
+    local k = math.floor(off / tickers[fit.name] + 0.5)
+    if k >= 2 then tickers[fit.name] = tickers[fit.name] + (off / k - tickers[fit.name]) / 4 end
+end
+
 function FFT:OnPlayerCast(castGUID, spellID)
     spellID = Plain(spellID)
     if not spellID or not Plain(C_Spell.IsSpellHelpful(spellID)) then return end
@@ -188,9 +304,10 @@ function FFT:OnPlayerCast(castGUID, spellID)
     local area = (targetName == "")
 
     local c = {t = now, name = name, guid = guid, area = area,
-        chain = (name == ChainHealName())}
+        chain = (name == ChainHealName()), spell = spellID}
     casts[#casts + 1] = c
     while casts[1] and now - casts[1].t > 5 do table.remove(casts, 1) end
+    FFT.NoteIconCast(c, now)
     Log("cast %s on %s (%s)%s", name, S(targetName), guid or "unknown unit", c.chain and " chain" or "")
 
     local info = Learned(name)
@@ -299,16 +416,17 @@ local function ShowHeal(h)
     local crit = (h.flag == "CRITICAL")
     if crit then FFT:CritSound() end
     local amount = ns.FormatAmount(h.amount)
+    local icon = FFT.DamageIcon(h) or "" -- (1.31.63) its spell's, when known (HealIcon)
     -- over the friendly nameplate, unless your numbers go to the scrolling area (Damage options)
     if h.plate and h.plate:IsShown() and FFT.db.damageWhere ~= "spot" then
-        FFT:Show(h.plate, nil, FFT.Color("colorHeal"), crit, {fmt = "+%s", args = {amount}})
+        FFT:Show(h.plate, nil, FFT.Color("colorHeal"), crit, {fmt = icon .. "+%s", args = {amount}})
         return
     end
     local opts = SpotOptions()
     if h.nameUnit and h.nameUnit ~= "player" then
-        opts.fmt, opts.args = "+%s %s", {amount, (UnitName(h.nameUnit))}
+        opts.fmt, opts.args = icon .. "+%s %s", {amount, (UnitName(h.nameUnit))}
     else
-        opts.fmt, opts.args = "+%s", {amount}
+        opts.fmt, opts.args = icon .. "+%s", {amount}
     end
     FFT:Show(nil, nil, FFT.Color("colorHeal"), crit, opts)
 end
@@ -328,13 +446,14 @@ local function ByCombatLog(h, at, final)
     end
     local d, kind = FFT:ClogTakeHealLine(at)
     if d then
+        HealIcon(h, at + d, kind)
         if kind == "hot" and not db().showHotTicks then
             return Log("%s heal %s %s: yours, a tick (ticks are off)", h.unit, S(h.amount), S(h.flag))
         end
         if ns.IsLogging() then
             local overPlate = h.plate and h.plate:IsShown() and FFT.db.damageWhere ~= "spot"
-            Log("%s heal %s %s: yours (Combat Log line, %+.3fs), %s", h.unit, S(h.amount), S(h.flag), d,
-                overPlate and "over its nameplate" or ("at the damage spot, " .. (h.nameUnit or "no name")))
+            Log("%s heal %s %s: yours (Combat Log line, %+.3fs), %s%s", h.unit, S(h.amount), S(h.flag), d,
+                overPlate and "over its nameplate" or ("at the damage spot, " .. (h.nameUnit or "no name")), FFT.IconNote(h))
         end
         return ShowHeal(h)
     end
@@ -377,6 +496,10 @@ local function Resolve()
         -- on someone your heal-over-time is on, as damage hits choose by school and target.
         -- (1.31.40) Then someone of your group before a unit known only by its nameplate.
         for i, h in ipairs(list) do h.order, h.score = i, HealScore(h, at) end
+        -- (1.31.63) two heals on one unit in this moment: which line is whose can't be told (HealIcon)
+        local onUnit = {}
+        for _, h in ipairs(list) do onUnit[h.guid or h.unit] = (onUnit[h.guid or h.unit] or 0) + 1 end
+        for _, h in ipairs(list) do h.crowded = onUnit[h.guid or h.unit] > 1 end
         table.sort(list, function(a, b)
             if a.score ~= b.score then return a.score > b.score end
             if (a.group or false) ~= (b.group or false) then return a.group or false end
