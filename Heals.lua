@@ -174,8 +174,8 @@ function FFT:OnCastSent(target, castGUID)
 end
 
 ------------------------------------------------------------------------
--- (1.31.63) Spell icons on your heals: the damageIcons setting, as for your damage (Core.lua,
--- FFT.SetIcon, FFT.DamageIcon).
+-- (1.31.63) Spell icons on your heals (Core.lua FFT.SetIcon, FFT.DamageIcon), from 1.31.65 by
+-- their own setting, healIcons (the Healing page), as asked 2026-12-09.
 -- A heal line of yours (the filter's "heal" color) comes in its cast's own frame, Chain Heal's
 -- jumps too: the one helpful cast of yours in that frame is its spell.
 -- A tick's line ("hot") is a spell of yours cast on that unit when it lands on that spell's beat:
@@ -416,7 +416,7 @@ local function ShowHeal(h)
     local crit = (h.flag == "CRITICAL")
     if crit then FFT:CritSound() end
     local amount = ns.FormatAmount(h.amount)
-    local icon = FFT.DamageIcon(h) or "" -- (1.31.63) its spell's, when known (HealIcon)
+    local icon = FFT.DamageIcon(h, "healIcons") or "" -- (1.31.63) its spell's, when known (HealIcon)
     -- over the friendly nameplate, unless your numbers go to the scrolling area (Damage options)
     if h.plate and h.plate:IsShown() and FFT.db.damageWhere ~= "spot" then
         FFT:Show(h.plate, nil, FFT.Color("colorHeal"), crit, {fmt = icon .. "+%s", args = {amount}})

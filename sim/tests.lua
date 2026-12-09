@@ -62,7 +62,7 @@ local function NewGame(opt)
         local args = {}
         for i, a in ipairs(o and o.args or {}) do args[i] = SIM.Reveal(a) end
         g.shown[#g.shown + 1] = {t = SIM.now, plate = plate, text = text, fmt = o and o.fmt, args = args,
-            key = o and o.key, color = color, crit = crit}
+            key = o and o.key, color = color, crit = crit, scale = o and o.scale}
         return realShow(self, plate, text, color, crit, o)
     end
     -- (1.31.0) the procs spot (Procs.lua): what was shown there, with hidden names revealed
@@ -743,6 +743,24 @@ Test("heal icons: a heal's in its cast's frame on its target, Chain Heal's jumps
     Eq(HealFmts(), "|T2001:0|t +%s %s | |T2002:0|t +%s %s | |T2002:0|t +%s %s | +%s %s | +%s %s", "icons")
 end)
 
+-- (1.31.65) heal icons have their own setting (healIcons, Healing page), apart from damage's
+Test("heal icons: off by their own setting, while your damage keeps its icons", function()
+    NewGame()
+    TwoFriends()
+    SIM.spells[331] = {name = "Healing Wave", helpful = true, icon = 2001}
+    SIM.spells[8042].icon = 1002
+    ForeverFloatingTextDB.spellSchools = {["Earth Shock"] = 8}
+    ForeverFloatingTextDB.healIcons = false
+    At(1, function() CastOn(331, "Friend"); Line("SPELL_HEAL"); HealOn("party1", 500) end)
+    At(3, function() Cast(8042); Line("SPELL_DAMAGE"); Hit("nameplate1", 8) end)
+    Run(4)
+    Eq(HealFmts(), "+%s %s", "the heal without its icon")
+    Eq(Count(Decisions("show"), "; icon Earth Shock)"), 1, "the damage with its icon")
+    local fmts = {}
+    for _, s in ipairs(G.shown) do if s.key ~= "alerts" then fmts[#fmts + 1] = tostring(s.fmt) end end
+    Eq(fmts[#fmts], "|T1002:0|t %s", "drawn with it")
+end)
+
 Test("heal icons: a tick on its spell's beat, learned from two casts; off the beat or a second on it, none", function()
     NewGame()
     TwoFriends()
@@ -899,6 +917,21 @@ Test("icons: a proc that only ticks learns its school from its ticks, and then t
     local f = {}
     for _, s in ipairs(G.shown) do if s.key ~= "alerts" then f[#f + 1] = tostring(s.fmt) end end -- ticks at 3, 9; fire at 14; tick at 15; fire at 21
     Eq(f[3] .. " | " .. f[5], "nil | |T1004:0|t %s", "Flame Shock's icon only once the proc's school is learned")
+end)
+
+-- (1.31.65) ticks drawn smaller than direct hits (db.tickScale)
+Test("a tick of yours (its line a periodic event's) is drawn at the tick size; a direct hit at full size", function()
+    NewGame()
+    ForeverFloatingTextDB.spellSchools = {["Flame Shock"] = 4}
+    At(1, function() Cast(8050); Line("SPELL_DAMAGE"); Hit("nameplate1", 4) end)
+    At(4, function() Line("SPELL_PERIODIC_DAMAGE"); Hit("nameplate1", 4) end)
+    At(7, function() Line("SPELL_PERIODIC_DAMAGE"); Hit("nameplate1", 4, "CRITICAL") end)
+    At(9, function() ForeverFloatingTextDB.tickScale = 1; Line("SPELL_PERIODIC_DAMAGE"); Hit("nameplate1", 4) end)
+    Run(10)
+    local s = {}
+    for _, x in ipairs(G.shown) do if x.key ~= "alerts" then s[#s + 1] = tostring(x.scale) end end
+    Eq(table.concat(s, " "), "nil 0.8 0.7 nil", "full, tick, crit tick (0.7 of 2x: 1.4x), tick size 1 = off")
+    Eq(Count(Decisions("show"), "; tick)"), 3, "the log marks ticks")
 end)
 
 Test("a swing's hit 0.461 s after it is yours; the log names the mob swung at", function()

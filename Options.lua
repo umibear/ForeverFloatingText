@@ -166,9 +166,8 @@ function ns.CreateOptions(FFT)
     Checkbox("damageIcons", "Show spell icons",
         "An icon before your number when only one thing of yours can have made it: your swing, "
         .. "your shot, a spell of yours in its cast's moment or on its way, your damage over time's "
-        .. "tick, your totem's or pet's attack, your totem's pulse on its beat, Windfury's attacks, "
-        .. "your heal in its cast's moment, "
-        .. "your heal over time's tick on its beat. Other numbers show without one.")
+        .. "tick, your totem's or pet's attack, your totem's pulse on its beat, Windfury's attacks. "
+        .. "Other numbers show without one. Heals have their own setting (Healing page).")
     Checkbox("showInterrupts", "Show interrupts",
         "\"Interrupted\" over an enemy when your Earth Shock, Kick, Counterspell or similar stops its cast. "
         .. "The game's own \"Interrupted\" text is hidden meanwhile.", ApplyBlizzard)
@@ -193,6 +192,9 @@ function ns.CreateOptions(FFT)
     Checkbox("showHotTicks", "Show periodic healing",
         "Ticks of Renew, Rejuvenation, Healing Stream Totem and similar. Each spell's tick rhythm is "
         .. "learned the first time you use it outside a group; /fft heals lists what has been learned.")
+    Checkbox("healIcons", "Show spell icons", -- (1.31.65)
+        "An icon before your heal when its spell is known: a heal in its cast's moment, a heal over "
+        .. "time's tick on its spell's beat. Other heals show without one.")
     Button("Preview", "Test", function() if FFT.TestHeals then FFT:TestHeals() end end,
         "Shows two sample heals at the damage position.")
 
@@ -346,6 +348,8 @@ function ns.CreateOptions(FFT)
     Slider("critScale", "Critical size", "Critical hits and heals, relative to the text size.", 1, 2.5, 0.1, "%.1fx")
     Slider("glancingScale", "Glancing size", "Your glancing blows, relative to the text size. "
         .. "The game's own combat text uses 0.75; 1.0 shows them at normal size.", 0.5, 1, 0.05, "%.2fx")
+    Slider("tickScale", "Tick size", "Your damage-over-time ticks, relative to the text size, set apart "
+        .. "from direct hits. 1.0 shows them at normal size.", 0.5, 1, 0.05, "%.2fx")
     Slider("interruptScale", "Interrupt size", "\"Interrupted\", relative to the text size.", 0.5, 2.5, 0.1, "%.1fx")
     Checkbox("markBlocked", "Mark blocked hits", "Partially blocked hits read \"123 (Block)\", as in the "
         .. "game's own combat text: yours on enemies and theirs on you. The game doesn't report the amount blocked.")

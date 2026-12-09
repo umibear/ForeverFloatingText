@@ -29,6 +29,7 @@ FFT.DEFAULTS = {
     outline = "OUTLINE",
     critScale = 2,
     glancingScale = 0.75,  -- glancing swings, times the text size (Blizzard's own: 0.75); 1 = off
+    tickScale = 0.8,       -- (1.31.65) your damage-over-time ticks, times the text size; 1 = off
     markBlocked = true,    -- a partly blocked hit reads "123 (Block)", as Blizzard's does
     interruptScale = 1.2,  -- "Interrupted" size, times the text size
     duration = 1.2,
@@ -97,6 +98,7 @@ FFT.DEFAULTS = {
     showExperience = true, showHonor = true, showReputation = true, showSkills = true, showCurrency = true,
     showIcons = true,      -- an icon before procs and notices whose spell or item is known
     damageIcons = true,    -- (1.31.62) an icon before your damage numbers whose spell is known (FFT.DamageIcon)
+    healIcons = true,      -- (1.31.65) the same before your heals (Heals.lua), a setting of its own
     procFont = "Fonts\\FRIZQT__.TTF",
     procOutline = "OUTLINE",
     procSize = 22,
@@ -776,6 +778,16 @@ local function HitOpts(hit, opts)
         opts = opts or {}
         opts.scale = gs
     end
+    -- (1.31.65) a tick (the line it took is a periodic damage event's): smaller, set apart from
+    -- direct hits, as asked 2026-12-09. A crit tick takes 3/4 of the crit bonus: with crits at 2x and
+    -- ticks at 0.8x, 1.4x (the full bonus made it 1.6x, "a bit too big" in game)
+    local ts = db.tickScale or 1
+    if hit.periodic and ts ~= 1 then
+        opts = opts or {}
+        local cs = db.critScale or 1
+        if hit.crit and cs > 1 then ts = ts * (1 + 0.75 * (cs - 1)) / cs end
+        opts.scale = (opts.scale or 1) * ts
+    end
     if hit.blocked and db.markBlocked and COMBAT_TEXT_BLOCK_REDUCED then
         opts = opts or {}
         opts.fmt, opts.args = COMBAT_TEXT_BLOCK_REDUCED, {hit.text} -- takes a hidden amount too
@@ -804,15 +816,15 @@ function FFT.SetIcon(hit, spell, name)
     hit.icon = spell
     hit.iconName = name or Plain(C_Spell.GetSpellName(spell)) or tostring(spell)
 end
-function FFT.DamageIcon(hit)
-    if not (db.damageIcons and hit.icon) or not (C_Spell and C_Spell.GetSpellTexture) then return nil end
+function FFT.DamageIcon(hit, key) -- key: the setting (default damageIcons; heals: healIcons)
+    if not (db[key or "damageIcons"] and hit.icon) or not (C_Spell and C_Spell.GetSpellTexture) then return nil end
     local ok, texture = pcall(C_Spell.GetSpellTexture, hit.icon)
     texture = ok and Plain(texture)
     if type(texture) ~= "number" and type(texture) ~= "string" then return nil end
     return ("|T%s:0|t "):format(tostring(texture))
 end
 -- the log's mention of it: replays and the game's file then say whether it was that spell's hit
-function FFT.IconNote(hit) return hit.icon and ("; icon " .. hit.iconName) or "" end
+function FFT.IconNote(hit) return (hit.icon and ("; icon " .. hit.iconName) or "") .. (hit.periodic and "; tick" or "") end
 
 -- A physical hit's color once it is known what it was: BuildHit picks it as the hit comes, before
 -- anyone knows whose it is (the auto-attack color unless a cast of yours finished in the last
@@ -3727,6 +3739,7 @@ end
 -- marks what it used, as an earlier hit's marks still count. m: the line it took (a damage
 -- shield's, or a melee line: no icon).
 function FFT.IconFor(p, m)
+    if m and m.periodic then p.hit.periodic = true end -- (1.31.65) a tick: drawn smaller (HitOpts)
     if m and (m.shield or IsMelee(m)) then return end
     local hit, now, plate = p.hit, p.now, p.plate
     local school = (not hit.miss) and hit.school or nil
