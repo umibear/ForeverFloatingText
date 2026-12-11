@@ -778,25 +778,25 @@ Test("heal icons: off by their own setting, while your damage keeps its icons", 
     Eq(fmts[#fmts], "|T1002:0|t %s", "drawn with it")
 end)
 
-Test("heal icons: a tick on its spell's beat, learned from two casts; off the beat or a second on it, none", function()
+Test("heal icons: a tick on its spell's beat, learned from three casts' votes; off the beat or a second on it, none", function()
     NewGame()
     TwoFriends()
     SIM.spells[61295] = {name = "Riptide", helpful = true, icon = 2003}
     local function Tick(unit) Line("SPELL_PERIODIC_HEAL"); HealOn(unit or "party1", 80) end
-    At(1, function() CastOn(61295, "Friend") end)
-    At(4, function() Tick() end); At(7, function() Tick() end)     -- the first cast: a period seen
-    At(10, function() CastOn(61295, "Friend") end)
-    At(13, function() Tick() end); At(16, function() Tick() end)   -- the second agrees: learned
-    At(20, function() CastOn(61295, "Friend") end)
-    At(23, function() Tick() end)
-    At(24, function() Tick() end)                                  -- a totem's, off the beat
-    At(25, function() Tick("party2") end)                          -- on someone it wasn't cast on
-    At(26, function() Tick() end)
-    At(26.05, function() Tick() end)                               -- a second tick on that beat
-    Run(28)
-    Eq(HealFmts(), "+%s %s | +%s %s | +%s %s | |T2003:0|t +%s %s | |T2003:0|t +%s %s | +%s %s | +%s %s"
-        .. " | |T2003:0|t +%s %s | +%s %s", "icons")
-    Ok(math.abs(ForeverFloatingTextDB.healTickers.Riptide - 3) < 0.01, "the period learned")
+    for _, at in ipairs({1, 12, 23}) do                            -- three casts, each a vote for 3 s
+        At(at, function() CastOn(61295, "Friend") end)
+        for _, o in ipairs({3, 6, 9}) do At(at + o, function() Tick() end) end
+    end
+    At(40, function() CastOn(61295, "Friend") end)
+    At(43, function() Tick() end)
+    At(44, function() Tick() end)                                  -- a totem's, off the beat
+    At(45, function() Tick("party2") end)                          -- on someone it wasn't cast on
+    At(46, function() Tick() end)
+    At(46.05, function() Tick() end)                               -- a second tick on that beat
+    Run(48)
+    local I, N = "|T2003:0|t +%s %s", "+%s %s"
+    Eq(HealFmts(), table.concat({N, N, N, N, N, N, N, N, I, I, N, N, I, N}, " | "), "icons from the third vote's tick")
+    Eq(ForeverFloatingTextDB.healTickers.Riptide, 3, "the period learned")
 end)
 
 -- the healer log: Healing Stream Totem's ticks (every 2 s, from the totem) on someone his Cure Disease had
@@ -824,6 +824,105 @@ Test("heal icons: a cure that cured (its line in its frame) is never a tick's sp
     At(7, function() Line("SPELL_PERIODIC_HEAL"); HealOn("party1", 80) end)
     Run(8)
     Eq(HealFmts(), "+%s %s | |T2004:0|t +%s %s", "none after the cure that cured; one after the one that didn't")
+end)
+
+-- (1.31.67) outdoors ticks land up to ~0.1 s off their beat (the author's 2026-12-11 druid log and
+-- its game file: Rejuvenation's ticks 2.954, 6.011, 10.010... after their casts)
+local function RejuvCasts(at, offs)
+    At(at, function() CastOn(774, "Friend") end)
+    for _, o in ipairs(offs) do At(at + o, function() Line("SPELL_PERIODIC_HEAL"); HealOn("party1", 80) end) end
+end
+local REJUV = {{2.954, 6.011, 9.010, 12.010}, {3.001, 5.963, 8.966, 11.985}, {3.015, 6.007, 8.97, 12.043}}
+
+Test("heal icons: outdoors a tick up to 0.12 s off its beat has its spell's; the period learned whole", function()
+    NewGame()
+    TwoFriends()
+    SIM.instance = false
+    SIM.spells[774] = {name = "Rejuvenation", helpful = true, icon = 2005}
+    RejuvCasts(1, REJUV[1]); RejuvCasts(20, REJUV[2]); RejuvCasts(40, REJUV[3])
+    RejuvCasts(60, REJUV[1]); RejuvCasts(80, REJUV[2])
+    Run(95)
+    local I, N = "|T2005:0|t +%s %s", "+%s %s"
+    Eq(HealFmts(), table.concat({N, N, N, N, N, N, N, N, N, N, I, I, I, I, I, I, I, I, I, I}, " | "),
+        "icons from the third vote (the third cast's third tick)")
+    Eq(ForeverFloatingTextDB.healTickers.Rejuvenation, 3, "the period: a whole number of seconds")
+    Eq(Count(ForeverFloatingTextLog.lines, "  instance: false"), 1, "where it is, logged once")
+end)
+
+Test("heal icons: inside an instance a tick keeps within 0.02 s of its beat", function()
+    NewGame()
+    TwoFriends()
+    SIM.instance = true
+    SIM.spells[774] = {name = "Rejuvenation", helpful = true, icon = 2005}
+    RejuvCasts(1, REJUV[1]); RejuvCasts(20, REJUV[2]); RejuvCasts(40, REJUV[3])
+    RejuvCasts(60, REJUV[1]); RejuvCasts(80, REJUV[2])
+    Run(95)
+    local I, N = "|T2005:0|t +%s %s", "+%s %s"
+    -- learned as outdoors (votes fit within 0.12), at the third cast's third tick (8.967, -0.033: no
+    -- icon at 0.02); then of the ticks (on the 1/60 s clock) 6.000, 9.000, 12.000, 3.000, 11.983
+    Eq(HealFmts(), table.concat({N, N, N, N, N, N, N, N, N, N, N, N, N, I, I, I, I, N, N, I}, " | "), "icons")
+end)
+
+-- (1.31.67) the old rule took any tick with one at twice its time: with the first tick's line
+-- missing, ticks at 6 and 12 s taught a 6 s period (the author's saved Riptide 5.966)
+Test("heal icons: a cast votes only for a period with ticks on its first three steps: never doubled", function()
+    NewGame()
+    TwoFriends()
+    SIM.instance = false
+    SIM.spells[61295] = {name = "Riptide", helpful = true, icon = 2003}
+    for _, at in ipairs({1, 20}) do
+        At(at, function() CastOn(61295, "Friend") end)
+        for _, o in ipairs({6, 9, 12}) do At(at + o, function() Line("SPELL_PERIODIC_HEAL"); HealOn("party1", 80) end) end
+    end
+    Run(35)
+    Eq((ForeverFloatingTextDB.healTickers or {}).Riptide, nil, "nothing learned")
+    Eq(Count({HealFmts()}, "|T"), 0, "no icon")
+end)
+
+-- (1.31.67) the healer replay: Healing Stream Totem ticks every unit every 2 s; a totem tick 1.5 s
+-- after a Riptide cast and Riptide's own at 3.0 taught "every 1.5 s" by the first two ticks, and
+-- 11 totem ticks took Riptide's icon. Votes: the casts with a totem tick in step vote 2, the rest 3.
+Test("heal icons: a totem ticking the unit between a spell's ticks: the spell's own period wins", function()
+    NewGame()
+    TwoFriends()
+    SIM.instance = true
+    SIM.spells[61295] = {name = "Riptide", helpful = true, icon = 2003}
+    local ticks = {}
+    for t = 0.5, 120, 2 do ticks[#ticks + 1] = t end           -- the totem's
+    -- casts 1.5 / 0.0 (in step: votes 2) / 1.0 / 1.5 / 0.5 s after a totem tick
+    for _, at in ipairs({2, 24.5, 47.5, 72, 95}) do
+        At(at, function() CastOn(61295, "Friend") end)
+        for k = 1, 5 do ticks[#ticks + 1] = at + 3 * k end       -- Riptide's
+    end
+    table.sort(ticks)
+    for _, t in ipairs(ticks) do At(t, function() Line("SPELL_PERIODIC_HEAL"); HealOn("party1", 80) end) end
+    Run(115)
+    Eq(ForeverFloatingTextDB.healTickers.Riptide, 3, "Riptide's period")
+    Eq(Count(ForeverFloatingTextLog.lines, "Riptide ticks every 1.5s"), 0, "never 1.5 s")
+end)
+
+Test("heal icons: a wrong period kept from before is replaced once casts vote against it", function()
+    NewGame()
+    TwoFriends()
+    SIM.instance = false
+    SIM.spells[61295] = {name = "Riptide", helpful = true, icon = 2003}
+    ForeverFloatingTextDB.learnVersion = 3
+    ForeverFloatingTextDB.healTickers = {Riptide = 1.5}
+    for _, at in ipairs({1, 20, 40}) do
+        At(at, function() CastOn(61295, "Friend") end)
+        for _, o in ipairs({3, 6, 9, 12}) do At(at + o, function() Line("SPELL_PERIODIC_HEAL"); HealOn("party1", 80) end) end
+    end
+    Run(55)
+    Eq(ForeverFloatingTextDB.healTickers.Riptide, 3, "replaced")
+    Eq(Count(ForeverFloatingTextLog.lines, ", was 1.5"), 1, "logged")
+end)
+
+Test("heal icons: periods learned by the old rule are forgotten once", function()
+    NewGame({db = {learnVersion = 2, healTickers = {Riptide = 5.966273, Rejuvenation = 3.014}}})
+    Eq(ForeverFloatingTextDB.healTickers, nil, "forgotten")
+    Eq(ForeverFloatingTextDB.learnVersion, 3, "once")
+    NewGame({db = {learnVersion = 3, healTickers = {Riptide = 3}}})
+    Eq(ForeverFloatingTextDB.healTickers.Riptide, 3, "a new one kept")
 end)
 
 ------------------------------------------------------------------------
@@ -868,6 +967,57 @@ Test("icons: your DoT's tick on its learned beat has its spell's", function()
     Run(8)
     Eq(#Decisions("show"), 4, "all four shown")
     Eq(ShownFmts(), "|T1004:0|t %s | |T1004:0|t %s | nil | nil", "icons")
+end)
+
+-- (1.31.67) outdoors a DoT's ticks land up to ~0.1 s off their beat: Moonfire's in the author's
+-- 2026-12-11 druid log (its game file: +0.092, +0.098, +0.105, +0.010, -0.085...). At 0.03 its
+-- period was never learned, so its ticks never had its icon.
+Test("DoT period: learned from ticks ~0.1 s off their beat; its later ticks have its icon", function()
+    NewGame()
+    SIM.spells[8921] = {name = "Moonfire", harmful = true, icon = 1008}
+    ForeverFloatingTextDB.spellSchools = {Moonfire = 64}
+    local casts = {{1, {3.092, 6.099, 9.106}}, {12, {3.011, 5.914, 9.018}}, {23, {3.044, 5.92, 9.09}}}
+    for _, c in ipairs(casts) do
+        At(c[1], function() Cast(8921); Line("SPELL_DAMAGE"); Hit("nameplate1", 64) end)
+        for _, o in ipairs(c[2]) do At(c[1] + o, function() Line("SPELL_PERIODIC_DAMAGE"); Hit("nameplate1", 64) end) end
+    end
+    Run(35)
+    Eq(#Decisions("show"), 12, "all shown")
+    local p = (ForeverFloatingTextDB.dotPeriods or {}).Moonfire or {}
+    Eq(p.period, 3, "every 3 s"); Eq(p.ticks, 3, "3 ticks")
+    local fmts = {}
+    for f in (ShownFmts() .. " | "):gmatch("(.-) | ") do fmts[#fmts + 1] = f end
+    Eq(table.concat({fmts[10], fmts[11], fmts[12]}, " | "), "|T1008:0|t %s | |T1008:0|t %s | |T1008:0|t %s", "the third cast's ticks")
+end)
+
+-- the 90% rule keeps another's ticks out: Stormstrike's saved ages (the weapon proc's physical ticks
+-- on its mob) fit no period at 0.12 either
+Test("DoT period: ticks at no steady beat from the cast teach nothing", function()
+    NewGame()
+    ForeverFloatingTextDB.spellSchools = {["Earth Shock"] = 8}
+    local casts = {{1, {1.27, 3.27, 5.27}}, {10, {0.71, 2.71, 4.71}}, {20, {1.83, 3.83, 5.83}}, {30, {0.52, 2.52, 4.52}}}
+    for _, c in ipairs(casts) do
+        At(c[1], function() Cast(8042); Line("SPELL_DAMAGE"); Hit("nameplate1", 8) end)
+        for _, o in ipairs(c[2]) do At(c[1] + o, function() Line("SPELL_PERIODIC_DAMAGE"); Hit("nameplate1", 8) end) end
+    end
+    Run(40)
+    Eq((ForeverFloatingTextDB.dotPeriods or {})["Earth Shock"], nil, "nothing learned")
+    Ok(#((ForeverFloatingTextDB.dotAges or {})["Earth Shock"] or {}) >= 8, "though its ages were kept")
+end)
+
+-- (1.31.67) a weapon proc's DoT begun by your attack's hit, in its cast's frame, ticks on that
+-- attack's beat ("Bigger Rock to the Face" on Stormstrike, the 2026-11-14 08:47 log)
+Test("DoT period: two spells begun in one frame: their ticks teach neither", function()
+    NewGame()
+    SIM.spells[999001] = {name = "Bigger Rock to the Face", harmful = true, icon = 1009}
+    ForeverFloatingTextDB.spellSchools = {Stormstrike = 1}
+    for _, at in ipairs({1, 10, 19, 28, 37}) do
+        At(at, function() Cast(17364); Cast(999001, true); Line("SPELL_DAMAGE"); Hit("nameplate1", 1) end)
+        for _, o in ipairs({2.04, 3.95, 6.08}) do At(at + o, function() Line("SPELL_PERIODIC_DAMAGE"); Hit("nameplate1", 1) end) end
+    end
+    Run(45)
+    Eq((ForeverFloatingTextDB.dotPeriods or {}).Stormstrike, nil, "Stormstrike isn't a DoT")
+    Eq(#Decisions("show"), 20, "all shown")
 end)
 
 -- (1.31.64) what you cast at no mob (FFT.IconFor): a totem's pulse, a spell whose hits come in its

@@ -1644,7 +1644,18 @@ function FFT:CleanLearned()
             Print("1.15.0: forgot the damage-over-time rhythms learned so far (some were other players' ticks).")
         end
         db.learnVersion = 2
-    end    SWING_QUICK.Forget(time and time() or 0) -- (1.31.16) swing delays of swing times long unused
+    end
+    -- 1.31.67: heal tick periods learned by the old rule could be doubled or a little off (the
+    -- author's saved Riptide 5.966, First Aid 2.023, Rejuvenation 3.014; Heals.lua HealIcon).
+    -- They are learned again in two casts each.
+    if db.learnVersion < 3 then
+        if db.healTickers then
+            db.healTickers = nil
+            Log("1.31.67: forgot the heal tick periods learned so far, to learn them again")
+        end
+        db.learnVersion = 3
+    end
+    SWING_QUICK.Forget(time and time() or 0) -- (1.31.16) swing delays of swing times long unused
     -- 1.14.0 kept minion schools by spell name ("Attack"); from 1.14.1 they're by spell ID
     if db.minionSchools then
         for key in pairs(db.minionSchools) do
@@ -2025,7 +2036,7 @@ end
 -- While the Combat Log works, its lines say for sure which hits are yours. From those the addon
 -- keeps two things about you, so that the fallback (no Combat Log, threat hidden in a group) can
 -- go by facts instead of guesses:
---   - each DoT's exact period and tick count, from its tick lines (see DOT_EXACT);
+--   - each DoT's exact period and tick count, from its tick lines (see DOT_EXACT, DOT_LEARN);
 --   - which school procs off your swing and how long after PLAYER_SWING its hit comes. Dungeon log
 --     2026-11-07 16:45: 80 Flametongue hits 0.02-0.09 s after the swing (78 of them 0.02-0.05 s),
 --     while only 3 Fire hits of others' landed in 0.02-0.05 s after one of the author's 93 swings.
@@ -2034,9 +2045,17 @@ end
 
 -- The longest period that fits at least 90% of a DoT's tick ages (4 or more), snapped to half
 -- seconds (tick periods are whole or half seconds); with the most ticks seen at it.
+-- (1.31.67) Fitted within DOT_LEARN, not DOT_EXACT: the game's files of the author's logs (30 of
+-- them, anyone's 3 s DoTs and HoTs from their caster's cast) put every tick inside an instance
+-- -0.016..+0.036 s off its beat, but in the open world -0.097..+0.115 s (about half within 0.03),
+-- so outdoors no period was ever learned (the 2026-12-11 druid log: Moonfire's ticks +0.092,
+-- +0.098, +0.105 off; its saved ages fit 3 s 49% at 0.03, 100% at 0.12). The 90% rule is what
+-- keeps another spell's ticks out: Stormstrike's ages (the weapon proc's physical ticks) fit no
+-- period at 0.12 either. A tick is matched as before (DOT_EXACT for the fallback's decisions).
+local DOT_LEARN = 0.12
 local function SnapHalf(p)
     local s = math.floor(p * 2 + 0.5) / 2
-    if s > 0 and math.abs(s - p) <= DOT_EXACT then return s end
+    if s > 0 and math.abs(s - p) <= DOT_LEARN then return s end
 end
 
 local function ExactPeriod(ages)
@@ -2051,7 +2070,7 @@ local function ExactPeriod(ages)
                 local fit, ticks = 0, 0
                 for _, b in ipairs(ages) do
                     local kb = math.floor(b / p + 0.5)
-                    if kb >= 1 and math.abs(b - kb * p) <= DOT_EXACT then
+                    if kb >= 1 and math.abs(b - kb * p) <= DOT_LEARN then
                         fit = fit + 1
                         if kb > ticks then ticks = kb end
                     end
@@ -2139,9 +2158,23 @@ local function LearnFromLine(plate, hit, now, line)
             end
         end
         if not known and nUnknown == 1 then FFT.VoteSchool(unknown, school, "a tick on its mob") end
+        -- (1.31.67) two spells of yours of this school begun in one frame (one GetTime) give a tick
+        -- the same age: it teaches neither. The weapon proc "Bigger Rock to the Face" (a physical
+        -- DoT, every 2 s) procs on Stormstrike's hit in its cast's frame, so its ticks fall on
+        -- Stormstrike's beat: at DOT_LEARN's wider fit the 2026-11-14 08:47 replay learned
+        -- "Stormstrike ticks every 2.0s, 3 ticks" and named 2 of the proc's ticks Stormstrike
+        -- (a spell whose school isn't learned yet may be of this one: the proc's often isn't)
+        local function Twin(d)
+            for key, e in pairs(list) do
+                local s = SpellSchool(e.name)
+                if e ~= d and not key:find("#prev", 1, true) and (s == school or s == nil)
+                    and math.abs(e.t0 - d.t0) <= 0.002 then return true end
+            end
+        end
         for key, d in pairs(list) do
             local age = now - d.t0
-            if not key:find("#prev", 1, true) and SpellSchool(d.name) == school and age > 0.5 and age <= DOT_WATCH then
+            if not key:find("#prev", 1, true) and SpellSchool(d.name) == school and age > 0.5 and age <= DOT_WATCH
+                and not Twin(d) then
                 LearnExactDot(d.name, school, age)
             end
         end

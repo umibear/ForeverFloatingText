@@ -332,6 +332,12 @@ end
 function IsInGroup() return SIM.inGroup end
 function IsInRaid() return SIM.inGroup and SIM.inRaid == true end -- (1.30.7) a party unless told
 function GetNumGroupMembers() return SIM.inGroup and 40 or 0 end
+-- (1.31.67) SIM.instance: true / false; nil = not known (the game always answers; the old logs
+-- don't say, so a replay sets it only where the log's place is known)
+function IsInInstance()
+    if SIM.instance == nil then return nil end
+    return SIM.instance, SIM.instance and "party" or "none"
+end
 function GetNumTotemSlots() return 4 end
 function InCombatLockdown() return SIM.inCombat end
 

@@ -179,26 +179,79 @@ end
 -- A heal line of yours (the filter's "heal" color) comes in its cast's own frame, Chain Heal's
 -- jumps too: the one helpful cast of yours in that frame is its spell.
 -- A tick's line ("hot") is a spell of yours cast on that unit when it lands on that spell's beat:
--- a whole number of its periods after the cast (HOT_BEAT). The period is learned (db.healTickers,
+-- a whole number of its periods after the cast (HotBeat). The period is learned (db.healTickers,
 -- spell name -> seconds) from casts that were the only one on that unit in the last ICON_HOT_WINDOW s
--- that neither healed at once nor cured: ticks one and two periods after the cast, the same period
--- for two casts. Without the beat, ticks from something else took a spell's icon: the
--- author's 2026-11-27 healer log, Healing Stream Totem's ticks (from the totem, every 2 s on the
--- whole group) on someone his Cure Disease had found nothing to cure on took Cure Disease's.
--- There every tick of his own is "Riptide", 3.000 s apart from its cast.
+-- that neither healed at once nor cured. Without the beat, ticks from something else took a
+-- spell's icon: the author's 2026-11-27 healer log, Healing Stream Totem's ticks (from the totem,
+-- every 2 s on the whole group) on someone his Cure Disease had found nothing to cure on took Cure
+-- Disease's. There every tick of his own is "Riptide", 3.000 s apart from its cast.
+-- (1.31.67) Learned by votes. Each cast votes once: for the shortest whole or half second P (1 s or
+-- more) with tick lines on that unit P, 2P and 3P after it, none of those steps missed
+-- (CastPeriod); a cast that shows none votes "none" when the next of its spell or ICON_HOT_WINDOW
+-- ends it. A period with 3 votes and 75% of the spell's last HOT_VOTES learns (or replaces) it.
+-- Why: a period from one or two casts was fooled. Any tick with another at twice its time (the old
+-- rule) learned Riptide at 5.97 s outdoors (ticks off their beat by up to 0.115 s, the game's files:
+-- its ticks at 6 and 12 s fitted where 3 and 6 didn't) and the old value was nudged by every tick
+-- (Rejuvenation 3.014); the first two lines learned Riptide at 1.5 s in the healer replay, as the
+-- totem ticks every unit every 2 s: a totem tick 1.5 s after the cast and Riptide's own at 3.0.
+-- A totem in step with a cast (about 1 in 8) votes 2; a cure on a totem's unit votes "none" nearly
+-- always; neither reaches 75%. A doubled period needs ticks at 6, 12 and 18 s: none.
 ------------------------------------------------------------------------
 local ICON_HOT_WINDOW = 30 -- seconds after its cast a spell may still tick (Riptide 15 s, Regrowth 21 s)
-local HOT_BEAT = 0.02      -- seconds a tick may be off its beat (Riptide's within 0.01 of 3.000 s; a totem's
-                           -- tick 0.033 s after one took its icon at 0.05)
-local HOT_LEARN = 0.05     -- the same while learning, from a period not yet sharpened
+local HOT_LEARN = 0.12     -- seconds a tick may be off its beat while learning (the open world's spread)
+-- How far a tick may be off its beat. Inside an instance 0.02 (the healer log's Riptide within 0.01
+-- of 3.000 s; a totem's tick 0.033 s after one took its icon at 0.05: there 5 of 514 Riptide ticks
+-- had a totem tick on their unit 0.12 s before them, none 0.02 s before); in the open world 0.12
+-- (the 2026-12-11 druid log: Rejuvenation's ticks -0.079..+0.042 off, 3 of 16 got its icon at
+-- 0.02). Not known yet (IsInInstance unread): 0.02.
+local HOT_BEAT_INSTANCE, HOT_BEAT_WORLD = 0.02, 0.12
+local inInstance           -- the last readable IsInInstance(), nil until one is read
+local function HotBeat()
+    local v = IsInInstance and Plain((IsInInstance()))
+    if type(v) == "boolean" and v ~= inInstance then
+        inInstance = v
+        Log("  instance: %s (heal ticks may be %.2f s off their beat)", tostring(v), v and HOT_BEAT_INSTANCE or HOT_BEAT_WORLD)
+    end
+    if inInstance == false then return HOT_BEAT_WORLD end
+    return HOT_BEAT_INSTANCE
+end
 local iconCasts = {}       -- your helpful casts of the last ICON_HOT_WINDOW s, newest last
 local dispelLines = {}     -- times of your dispel lines (Notices.lua): the cast in their frame cured
-local healTickerSeen = {}  -- spell name -> the period one cast of it showed (learned when another agrees)
+local HOT_VOTES = 10       -- each spell's last casts' votes kept (this session)
+local healVotes = {}       -- spell name -> its last casts' periods, false for "none"
 local function InFrame(a, b) return math.abs(a - b) <= 0.002 end -- one frame shares one GetTime()
 
+-- a cast's vote; learns (or replaces) the spell's period once one has 3 votes and 75% of them
+local function Vote(c, p)
+    c.voted = true
+    local list = healVotes[c.name] or {}
+    healVotes[c.name] = list
+    list[#list + 1] = p
+    while #list > HOT_VOTES do table.remove(list, 1) end
+    local count = {}
+    for _, v in ipairs(list) do if v then count[v] = (count[v] or 0) + 1 end end
+    local tickers = db().healTickers or {}
+    db().healTickers = tickers
+    for period, n in pairs(count) do
+        if n >= 3 and n >= 0.75 * #list and tickers[c.name] ~= period then
+            Log("  %s ticks every %.1fs: learned for its icon (%d of its last %d casts)%s", c.name, period, n,
+                #list, tickers[c.name] and (", was " .. tickers[c.name]) or "")
+            tickers[c.name] = period
+        end
+    end
+end
+
+-- a cast that tick lines were noted for and showed no period votes "none" when it's over
+local function CastOver(c)
+    if c.offs and not c.voted then Vote(c, false) end
+end
+
 function FFT.NoteIconCast(c, now)
+    for _, old in ipairs(iconCasts) do
+        if old.name == c.name and old.guid == c.guid then CastOver(old) end
+    end
     iconCasts[#iconCasts + 1] = c
-    while iconCasts[1] and now - iconCasts[1].t > ICON_HOT_WINDOW do table.remove(iconCasts, 1) end
+    while iconCasts[1] and now - iconCasts[1].t > ICON_HOT_WINDOW do CastOver(table.remove(iconCasts, 1)) end
 end
 
 function FFT.NoteDispelLine(t)
@@ -212,15 +265,31 @@ local function Cured(c)
 end
 
 -- the beat (1 = one period after the cast) a tick lands on, or nil
-local function Beat(off, period)
+local function Beat(off, period, tol)
     local k = math.floor(off / period + 0.5)
-    if k >= 1 and math.abs(off - k * period) <= HOT_BEAT then return k end
+    if k >= 1 and math.abs(off - k * period) <= tol then return k end
+end
+
+-- the shortest whole or half second P from 1 to 5 s with a tick line within HOT_LEARN of P, 2P and
+-- 3P after the cast (offs), or nil
+local function CastPeriod(offs)
+    for p = 1, 5, 0.5 do
+        local steps = 0
+        for k = 1, 3 do
+            for _, o in ipairs(offs) do
+                if math.abs(o - k * p) <= HOT_LEARN then steps = steps + 1; break end
+            end
+            if steps < k then break end
+        end
+        if steps == 3 then return p end
+    end
 end
 
 local function HealIcon(h, lineAt, kind)
     -- two heals on one unit in one moment: either may have taken either line (none such among the
     -- healer log's; its wrong ones came a frame or two apart: HOT_BEAT, one tick per beat)
-    if h.crowded then return end
+    -- (1.31.67) a tick line in such a moment still shows a tick then: learning counts it
+    if h.crowded and kind ~= "hot" then return end
     if kind ~= "hot" then
         local found, n = nil, 0
         for _, c in ipairs(iconCasts) do
@@ -247,29 +316,21 @@ local function HealIcon(h, lineAt, kind)
             names = names + 1
         end
     end
-    -- learning: the only such spell; a period with ticks one and two periods after its cast, the
-    -- same for two of its casts (a totem's ticks on that unit may come between)
+    -- learning: the only such spell on this unit notes the line for its cast's vote (also once
+    -- learned, so a wrong period is replaced)
     local only = names == 1 and newest[next(newest)]
-    if only and not tickers[only.name] and not only.period and #(only.offs or {}) < 6 then
+    local off = only and lineAt - only.t
+    if only and not only.voted and off <= 15 + HOT_LEARN then
         only.offs = only.offs or {}
-        local offs = only.offs
-        offs[#offs + 1] = lineAt - only.t
-        for _, p in ipairs(offs) do
-            for _, q in ipairs(offs) do
-                if p >= MIN_PERIOD and math.abs(q - 2 * p) <= HOT_LEARN and not only.period then only.period = p end
-            end
-        end
-        local seen = only.period and healTickerSeen[only.name]
-        if seen and math.abs(seen - only.period) <= HOT_LEARN then
-            tickers[only.name] = only.period
-            Log("  %s ticks every %.2fs: learned for its icon", only.name, only.period)
-        elseif only.period then
-            healTickerSeen[only.name] = only.period
-        end
+        only.offs[#only.offs + 1] = off
+        local p = CastPeriod(only.offs)
+        if p then Vote(only, p) end
     end
+    if h.crowded then return end
     local fit, beat
+    local tol = HotBeat()
     for name, c in pairs(newest) do
-        local k = tickers[name] and Beat(lineAt - c.t, tickers[name])
+        local k = tickers[name] and Beat(lineAt - c.t, tickers[name], tol)
         if k then
             if fit then return end -- two spells' beats: either's
             fit, beat = c, k
@@ -280,13 +341,9 @@ local function HealIcon(h, lineAt, kind)
     fit.beats = fit.beats or {}
     if fit.beats[beat] then return end
     fit.beats[beat] = true
+    -- (1.31.67) the period is a whole or half second, so no tick nudges it any more (it was nudged
+    -- by each one: the healer log learned Riptide at 3.01 s, 0.05 s off by its fifth tick)
     FFT.SetIcon(h, fit.spell, fit.name)
-    -- each tick after the first sharpens the period: learned from first ticks it can be off by a
-    -- hundredth (Riptide's learned 3.01 s in the healer log), 0.05 s by its fifth tick, where a
-    -- totem's tick 0.10 s later then fit and its own didn't
-    local off = lineAt - fit.t
-    local k = math.floor(off / tickers[fit.name] + 0.5)
-    if k >= 2 then tickers[fit.name] = tickers[fit.name] + (off / k - tickers[fit.name]) / 4 end
 end
 
 function FFT:OnPlayerCast(castGUID, spellID)

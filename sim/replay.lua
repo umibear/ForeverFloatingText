@@ -34,6 +34,15 @@ last = last or #all
 SIM.inGroup = all[first]:find("in group: true", 1, true) ~= nil
 -- (1.30.7) a raid when the line says so (logs from 1.30.7); the older group logs were parties
 SIM.inRaid = all[first]:find("raid: true", 1, true) ~= nil
+-- (1.31.67) inside an instance or not (IsInInstance): REPLAY_INSTANCE in the log's extra Lua, else
+-- the first "instance: <true|false>" the recording logged (from 1.31.67), else not known
+SIM.instance = env.REPLAY_INSTANCE
+if SIM.instance == nil then
+    for i = first, last do
+        local v = all[i]:match("  instance: (%a+) ")
+        if v then SIM.instance = v == "true"; break end
+    end
+end
 -- (1.30.5) the class the recording was made on (the logs don't say): REPLAY_CLASS, else a shaman's
 -- (all but the 2026-11-10 21:15 hunter's); some rules are for one class (SWING_QUICK.MarkExtra)
 function UnitClass() local c = REPLAY_CLASS or "SHAMAN"; return c, c, 0 end
