@@ -206,14 +206,27 @@ local HOT_LEARN = 0.12     -- seconds a tick may be off its beat while learning 
 -- 0.02). Not known yet (IsInInstance unread): 0.02.
 local HOT_BEAT_INSTANCE, HOT_BEAT_WORLD = 0.02, 0.12
 local inInstance           -- the last readable IsInInstance(), nil until one is read
-local function HotBeat()
+-- logged when it changes, and (always) when a recording starts
+local function HotBeat(always)
     local v = IsInInstance and Plain((IsInInstance()))
-    if type(v) == "boolean" and v ~= inInstance then
+    if type(v) == "boolean" and (v ~= inInstance or always) then
         inInstance = v
         Log("  instance: %s (heal ticks may be %.2f s off their beat)", tostring(v), v and HOT_BEAT_INSTANCE or HOT_BEAT_WORLD)
+    elseif always then
+        Log("  instance not readable now (heal ticks may be %.2f s off their beat)", inInstance == false and HOT_BEAT_WORLD or HOT_BEAT_INSTANCE)
     end
     if inInstance == false then return HOT_BEAT_WORLD end
     return HOT_BEAT_INSTANCE
+end
+-- (1.31.68) A recording begun with /fft debug mid-session missed the line logged at the first
+-- read (the author's 2026-12-11 19:50 druid log: no "instance:" line, yet its ticks were named
+-- within 0.12 s), and the heal periods learned before it.
+function FFT.LogHealState()
+    HotBeat(true)
+    local parts = {}
+    for name, p in pairs(db() and db().healTickers or {}) do parts[#parts + 1] = ("%s %.1f s"):format(name, p) end
+    table.sort(parts)
+    Log("  heal tick periods learned: %s", #parts > 0 and table.concat(parts, ", ") or "none")
 end
 local iconCasts = {}       -- your helpful casts of the last ICON_HOT_WINDOW s, newest last
 local dispelLines = {}     -- times of your dispel lines (Notices.lua): the cast in their frame cured

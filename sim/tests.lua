@@ -4102,6 +4102,59 @@ Test("a miss line in the frame of a cast whose own hit came doesn't say the cast
     Eq(WindfuryProcs(), 0, "and Stormstrike's own hit is no Windfury proc")
 end)
 
+-- (1.31.68) the author's 2026-12-11 19:50 druid log, 20:04:22.202: Thorns fully resisted in the frame
+-- his Wrath's cast ended was taken as Wrath's miss (Wrath's icon), and Wrath's hit 0.163 s later,
+-- its line 0.032 s before it, dropped. A bolt's miss comes when it lands (the game's files: 58 of 58).
+Test("a miss line in the frame a bolt's cast bar ends isn't the bolt's: its hit still comes", function()
+    NewGame({db = {showMisses = true}}); Shaman()
+    ForeverFloatingTextDB.spellSchools = {["Lightning Bolt"] = 8} -- learned, as Wrath was
+    SIM.spells[403] = {name = "Lightning Bolt", harmful = true, icon = 2006}
+    At(1, function() SIM.Fire("UNIT_SPELLCAST_START", "player", "Cast-bolt", 403) end)
+    At(2.5, function() Cast(403); Line("DAMAGE_SHIELD_MISSED", "RESIST"); Miss("nameplate1", "RESIST") end)
+    At(2.631, function() Line("SPELL_DAMAGE") end)
+    At(2.663, function() Hit("nameplate1", 8) end)
+    Run(5)
+    Eq(#Decisions("show"), 2, "the resist and the bolt's hit")
+    for _, l in ipairs(ForeverFloatingTextLog.lines) do
+        Ok(not l:find("missed, not on its way", 1, true), "the bolt told as missed: " .. l)
+        Ok(not (l:find("   show Resist", 1, true) and l:find("icon", 1, true)), "the resist with an icon: " .. l)
+    end
+end)
+
+-- (1.31.68) the author's 2026-12-11 20:38 druid log: the mob's swing on him set off Thorns as his Wrath
+-- landed; both lines in one frame, Thorns' number with them and Wrath's 0.065 s later. Thorns' number
+-- took the shield's line and marked Wrath landed: Wrath's number was dropped, 6 times in two fights.
+Test("a damage shield's hit in the frame a bolt lands doesn't use the bolt up: its number a frame later shows", function()
+    NewGame(); Shaman()
+    ForeverFloatingTextDB.spellSchools = {["Lightning Bolt"] = 8} -- learned, as Wrath was
+    SIM.spells[403] = {name = "Lightning Bolt", harmful = true}
+    At(1, function() SIM.Fire("UNIT_SPELLCAST_START", "player", "Cast-bolt", 403) end)
+    At(2.5, function() Cast(403) end)
+    At(2.632, function() Line("DAMAGE_SHIELD"); Hit("nameplate1", 8); Line("SPELL_DAMAGE") end)
+    At(2.71, function() Hit("nameplate1", 8) end) -- after the first is decided, as in the log
+    Run(4)
+    Eq(#Decisions("show"), 2, "the shield's hit and the bolt's")
+    Eq(#Decisions("drop"), 0, "none dropped")
+    for _, l in ipairs(Decisions("show")) do Ok(not l:find("icon", 1, true), "either may be the shield's: no icon: " .. l) end
+end)
+
+-- (1.31.68) the author's 2026-12-11 19:50 druid log: begun with /fft debug mid-session, it had no
+-- "instance:" line and no line for the periods learned before it
+Test("a recording started mid-session says where you are and what periods were learned", function()
+    NewGame()
+    SIM.instance = false
+    ForeverFloatingTextDB.dotPeriods = {Moonfire = {period = 3, ticks = 3, school = 64, exact = true}}
+    ForeverFloatingTextDB.healTickers = {Rejuvenation = 3}
+    SlashCmdList.FOREVERFLOATINGTEXT("debug"); SlashCmdList.FOREVERFLOATINGTEXT("debug") -- off and on: a new recording
+    local lines, start = ForeverFloatingTextLog.lines, nil
+    for i, l in ipairs(lines) do if l:find("=== recording started", 1, true) then start = i end end
+    Ok(start ~= nil, "a recording started")
+    local after = table.concat(lines, "\n", start)
+    Ok(after:find("  DoT periods learned: Moonfire 3.0 s x3", 1, true) ~= nil, "the DoT period")
+    Ok(after:find("  heal tick periods learned: Rejuvenation 3.0 s", 1, true) ~= nil, "the heal period")
+    Ok(after:find("  instance: false (heal ticks may be 0.12 s off their beat)", 1, true) ~= nil, "where you are")
+end)
+
 ------------------------------------------------------------------------
 -- (1.31.21) The version, where a report needs it; the options window built with no error
 ------------------------------------------------------------------------

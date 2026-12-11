@@ -3049,9 +3049,11 @@ end
 -- momentOnly: the hit came in the frame of your pet's or totem's own attack of its school, so it
 -- says nothing of a spell cast earlier (a hunter's 2026-11-20 log: the pet's Claw marked Summon
 -- Hawk landed).
-local function MarkLanded(school, now, momentOnly)
+-- miss (1.31.68): the hit was a miss; one in its moment isn't a cast's with a cast bar, whose miss
+-- comes when it lands (FFT.HadCastBar: Thorns resisted as Wrath's cast ended marked Wrath landed)
+local function MarkLanded(school, now, momentOnly, miss)
     for _, c in ipairs(ownCasts) do
-        if not c.landed and math.abs(now - c.t) <= SAME_MOMENT then
+        if not c.landed and math.abs(now - c.t) <= SAME_MOMENT and not (miss and FFT.HadCastBar(c.name)) then
             local known = SpellSchool(c.name)
             if not (school and known and known ~= school) then c.landed = true; return end
         end
@@ -3252,13 +3254,24 @@ end
 -- is decided once, CLOG_WINDOW after its first hit (no second look, see ClogDecide).
 local clogPending = {}
 
+-- (1.31.68) A spell seen with a cast bar (Procs.lua keeps db.castBarSpells): a bolt, whose miss
+-- comes when it lands, not in its cast's frame. The game's files: 58 of 58 misses of Frostbolt and
+-- Lightning Bolt came 0.05 s or more after the cast. The author's 2026-12-11 19:50 druid log,
+-- 20:04:22.202: his Thorns, fully resisted, in the frame his Wrath's cast ended was taken as
+-- Wrath's miss, showed with Wrath's icon, and Wrath's hit 0.163 s later was dropped.
+function FFT.HadCastBar(name)
+    local bars = FFT.db and FFT.db.castBarSpells
+    return bars ~= nil and name ~= nil and bars[name] == true
+end
+
 -- A spell's miss line in its cast's own frame: an instant spell that missed, so its cast is over.
 -- Not while a hit on the cast's mob from that frame waits to be decided: the cast landed, and the
 -- miss line is something else's (Windfury Totem's attack, the author's 2026-11-14 08:47 log).
+-- Not for a spell with a cast bar (FFT.HadCastBar): its miss comes later.
 function FFT.MissLine(t)
     C_Timer.After(0, function()
         for _, c in ipairs(ownCasts) do
-            if not c.landed and math.abs(c.t - t) <= SAME_FRAME then
+            if not c.landed and math.abs(c.t - t) <= SAME_FRAME and not FFT.HadCastBar(c.name) then
                 for _, p in ipairs(clogPending) do
                     if p.plate == c.plate and not p.hit.miss and math.abs(p.now - t) <= SAME_FRAME then return end
                 end
@@ -3798,6 +3811,22 @@ end
 function FFT.IconFor(p, m)
     if m and m.periodic then p.hit.periodic = true end -- (1.31.65) a tick: drawn smaller (HitOpts)
     if m and (m.shield or IsMelee(m)) then return end
+    -- (1.31.68) a damage shield's line in the frame of this one: either number may be the shield's
+    -- (the author's 2026-12-11 20:38 druid log: Thorns and Wrath on one mob in one frame, Wrath's
+    -- number first once of the 7 times they came together, of his 14 Wraths; one school, the amounts
+    -- hidden)
+    -- Not when the shield's color has stood only for other schools than this hit's (lineSchools):
+    -- Moonfire's arcane hit with Thorns' line in its frame, Thorns on another mob (druid2, 1659320.230)
+    if m then
+        for _, x in ipairs(clogMsgs) do
+            if x ~= m and x.shield and math.abs(x.t - m.t) <= SAME_FRAME then
+                local seen = x.key and lineSchools[x.key]
+                local otherSchools = seen and next(seen) ~= nil and not p.hit.miss and p.hit.school
+                    and not seen[p.hit.school]
+                if not otherSchools then return end
+            end
+        end
+    end
     local hit, now, plate = p.hit, p.now, p.plate
     local school = (not hit.miss) and hit.school or nil
     local why, src = {}, "cast" -- (1.31.64) what could be it, for the log
@@ -3810,10 +3839,12 @@ function FFT.IconFor(p, m)
     -- a spell whose school isn't learned can be the hit but isn't named by it: the weapon proc
     -- "Bigger Rock to the Face" only ticks, never learns one, and alone took Magma Totem's numbers'
     -- icon (replays of the 2026-11 dungeon logs against the game's files)
+    -- (1.31.68) a miss in the frame of a cast with a cast bar isn't that cast's (FFT.HadCastBar)
     for _, c in ipairs(ownCasts) do
         local dt = now - c.t
         local known = SpellSchool(c.name)
         if c.plate == plate and not (school and known and known ~= school)
+            and not (hit.miss and math.abs(dt) <= SAME_FRAME and FFT.HadCastBar(c.name))
             and (math.abs(dt) <= SAME_FRAME or (dt > SAME_FRAME and dt <= FLIGHT_WINDOW and not c.landed)) then
             if school and not known then Add(nil, c.name) else Add(c.spell, c.name) end
         end
@@ -3953,7 +3984,11 @@ local function ClogDecide(p)
             for _, c in ipairs(minionCasts) do
                 if school and math.abs(p.now - c.t) <= SAME_FRAME and MinionSchool(c.id) == school then minionsOwn = true end
             end
-            MarkLanded(school, p.now, minionsOwn)
+            -- (1.31.68) a hit that took a damage shield's line is no cast's: the author's 2026-12-11
+            -- 20:38 druid log, Thorns' number with its line in the frame of Wrath's (the mob's swing
+            -- on him and Wrath landing within 0.001 s in the game's file) marked Wrath landed, and
+            -- Wrath's number 0.065 s later was dropped: 6 times in two fights
+            if not m.shield then MarkLanded(school, p.now, minionsOwn, p.hit.miss) end
             LearnFromLine(p.plate, p.hit, p.now, m) -- (1.21.0) facts for the fallback
         end
         if totem then -- Windfury's: the physical color (1.31.19)
@@ -4827,12 +4862,29 @@ function FFT:Status()
     if FFT.FeedWanted() then Print("combat text feed: " .. self:CombatTextState()) end
 end
 
+-- (1.31.68) What was learned before a recording starts, in it: the DoT and heal tick periods, and
+-- where you are (heal ticks' window). A recording begun with /fft debug mid-session lacked the
+-- lines logged when they were learned (the author's 2026-12-11 19:50 druid log: Moonfire and
+-- Rejuvenation named from its first ticks, no "learned" or "instance:" line in it).
+function FFT:LogLearnedState()
+    local parts = {}
+    for name, d in pairs(db and db.dotPeriods or {}) do
+        if type(d) == "table" and d.period then
+            parts[#parts + 1] = ("%s %.1f s x%s%s"):format(name, d.period, tostring(d.ticks), d.exact and "" or " (not exact)")
+        end
+    end
+    table.sort(parts)
+    Log("  DoT periods learned: %s", #parts > 0 and table.concat(parts, ", ") or "none")
+    if FFT.LogHealState then FFT.LogHealState() end
+end
+
 function FFT:ToggleDebug()
     logging = not logging
     if logging then
         wipe(log)
         StartSavedLog("recording started")
         FFT.Probe.Fixed() -- (1.31.43)
+        self:LogLearnedState()
         Log("combat text: %s", self:CombatTextState())
         self:LogCombatTextCVars()
         Print("recording. Fight a bit, then /fft copy, or /reload to save it to the SavedVariables file.")
@@ -4854,6 +4906,7 @@ function FFT:ResumeLog()
         logging = true
         StartSavedLog("recording resumed after reload")
         FFT.Probe.Fixed() -- (1.31.43)
+        self:LogLearnedState()
         Print("still recording (/fft debug stops it).")
     end
 end
