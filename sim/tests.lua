@@ -13,7 +13,7 @@ local READ = READ_FILE or function(path)
 end
 local PRINT = print -- the fake game's print keeps the addon's chat messages instead
 local ADDON = "ForeverFloatingText"
-local FILES = {"Core.lua", "Filter.lua", "GameSettings.lua", "Spots.lua", "Heals.lua", "Incoming.lua", "Alerts.lua", "Procs.lua", "Loot.lua", "Notices.lua"}
+local FILES = {"Core.lua", "Spells.lua", "Classes.lua", "Filter.lua", "GameSettings.lua", "Spots.lua", "Heals.lua", "Incoming.lua", "Alerts.lua", "Procs.lua", "Loot.lua", "Notices.lua"}
 
 ------------------------------------------------------------------------
 -- A fresh game for each test
@@ -154,6 +154,9 @@ local function Ok(cond, what) if not cond then error(what, 2) end end
 local tests = {}
 local function Test(name, fn) tests[#tests + 1] = {name = name, fn = fn} end
 
+-- (1.31.70) tests of learning: as for spells Spells.lua doesn't list
+local UNLISTED = {["Spells.lua"] = true}
+
 ------------------------------------------------------------------------
 -- The files and loading
 ------------------------------------------------------------------------
@@ -163,7 +166,7 @@ Test("the .toc lists the files the game loads, in order", function()
     for line in toc:gmatch("[^\r\n]+") do
         if not line:find("^#") and line:find("%S") then files[#files + 1] = line:match("^%s*(.-)%s*$") end
     end
-    Eq(table.concat(files, " "), "Core.lua Filter.lua GameSettings.lua Spots.lua Heals.lua Incoming.lua Alerts.lua Procs.lua Loot.lua Notices.lua Options.lua", "files")
+    Eq(table.concat(files, " "), "Core.lua Spells.lua Classes.lua Filter.lua GameSettings.lua Spots.lua Heals.lua Incoming.lua Alerts.lua Procs.lua Loot.lua Notices.lua Options.lua", "files")
     Eq(toc:match("## Interface: (%d+)"), "16001", "made for WoW: Forever")
     Ok(toc:find("## SavedVariables: ForeverFloatingTextDB, ForeverFloatingTextLog", 1, true), "saved variables")
     Ok(toc:match("## Version: (%d+%.%d+%.%d+)"), "a version")
@@ -835,7 +838,7 @@ end
 local REJUV = {{2.954, 6.011, 9.010, 12.010}, {3.001, 5.963, 8.966, 11.985}, {3.015, 6.007, 8.97, 12.043}}
 
 Test("heal icons: outdoors a tick up to 0.12 s off its beat has its spell's; the period learned whole", function()
-    NewGame()
+    NewGame({without = UNLISTED})
     TwoFriends()
     SIM.instance = false
     SIM.spells[774] = {name = "Rejuvenation", helpful = true, icon = 2005}
@@ -850,7 +853,7 @@ Test("heal icons: outdoors a tick up to 0.12 s off its beat has its spell's; the
 end)
 
 Test("heal icons: inside an instance a tick keeps within 0.02 s of its beat", function()
-    NewGame()
+    NewGame({without = UNLISTED})
     TwoFriends()
     SIM.instance = true
     SIM.spells[774] = {name = "Rejuvenation", helpful = true, icon = 2005}
@@ -920,7 +923,7 @@ end)
 Test("heal icons: periods learned by the old rule are forgotten once", function()
     NewGame({db = {learnVersion = 2, healTickers = {Riptide = 5.966273, Rejuvenation = 3.014}}})
     Eq(ForeverFloatingTextDB.healTickers, nil, "forgotten")
-    Eq(ForeverFloatingTextDB.learnVersion, 3, "once")
+    Eq(ForeverFloatingTextDB.learnVersion, 4, "once")
     NewGame({db = {learnVersion = 3, healTickers = {Riptide = 3}}})
     Eq(ForeverFloatingTextDB.healTickers.Riptide, 3, "a new one kept")
 end)
@@ -973,7 +976,7 @@ end)
 -- 2026-12-11 druid log (its game file: +0.092, +0.098, +0.105, +0.010, -0.085...). At 0.03 its
 -- period was never learned, so its ticks never had its icon.
 Test("DoT period: learned from ticks ~0.1 s off their beat; its later ticks have its icon", function()
-    NewGame()
+    NewGame({without = UNLISTED})
     SIM.spells[8921] = {name = "Moonfire", harmful = true, icon = 1008}
     ForeverFloatingTextDB.spellSchools = {Moonfire = 64}
     local casts = {{1, {3.092, 6.099, 9.106}}, {12, {3.011, 5.914, 9.018}}, {23, {3.044, 5.92, 9.09}}}
@@ -1086,7 +1089,7 @@ end)
 -- "Bigger Rock to the Face": a weapon's proc, physical, that only ticks. Unlearned, it stood for
 -- any hit on its mob 2.5 s after it as a spell on its way.
 Test("icons: a proc that only ticks learns its school from its ticks, and then takes no other spell's icon", function()
-    NewGame()
+    NewGame({without = UNLISTED})
     SIM.spells[1306816] = {name = "Bigger Rock to the Face", harmful = true, icon = 1009}
     SIM.spells[8050] = {name = "Flame Shock", harmful = true, icon = 1004}
     ForeverFloatingTextDB.spellSchools = {["Flame Shock"] = 4}
@@ -2350,11 +2353,14 @@ Test("a new swing time takes the delays of the last minute's, scaled (haste, Flu
     At(5.310, function() Hit() end) -- outside the plain window (0.39-0.55)
     Run(7)
     Eq(Count(Decisions("show"), "(your swing, "), 2, "both shown")
-    -- with nothing seen in the last minute, nothing to scale from
+    -- with nothing seen in the last minute, nothing to scale from (after a hit of someone else's:
+    -- else it could only be the swing's, FFT.Owed)
     NewGame({db = {swingAnims = {["3.60"] = {{d = 0.464, n = 30}}}}})
     SIM.inGroup = false
+    At(0.5, function() Hit() end)
     At(1, function() Swing(2.41) end)
     At(1.310, function() Hit() end)
+    At(1.700, function() Hit() end)
     Run(3)
     Eq(Count(Decisions("show"), "(your swing, "), 0, "not shown")
 end)
@@ -2446,7 +2452,8 @@ Test("Windfury Totem: the one quick hit of a pair that kills teaches the weapon 
     Run(4)
     local seen = ForeverFloatingTextDB.swingAnims and ForeverFloatingTextDB.swingAnims["3.60"]
     Eq(seen and #seen or 0, 0, "nothing kept as a delay of the weapon")
-    Eq(#Decisions("show"), 0, "and the hit isn't shown")
+    -- (1.31.70) outside a group, on a mob nobody else hits, the hit itself is yours all the same
+    Eq(Count(Decisions("show"), "only you on this mob"), 1, "and the hit is shown")
     UnitClass = nil
 end)
 
@@ -2808,27 +2815,191 @@ Test("a weapon's other swing delays are learned solo from swings with one hit, t
     At(20.361, function() Hit() end)
     At(23, function() Swing(3.10) end)
     At(23.729, function() Hit() end)
-    At(26, function() Swing(3.30) end) -- another weapon: nothing learned for it
-    At(26.732, function() Hit() end)
+    At(23.760, function() Hit() end)   -- someone else's: the learned delay tells them apart
+    At(26, function() Swing(3.30) end) -- another weapon: nothing learned for it, can't tell
+    At(26.600, function() Hit() end)
+    At(26.650, function() Hit() end)
     Run(28)
-    Eq(Count(Decisions("drop"), "no Combat Log line"), 7, "the six that taught it, and the other weapon's")
-    Eq(Count(Decisions("show"), "your swing, 0.3"), 1, "then a hit at 0.366")
-    Eq(Count(Decisions("show"), "your swing, 0.7"), 1, "and one at 0.732")
+    -- (1.31.69) the six that teach it show too (SWING_QUICK.Stretch); they were dropped before
+    Eq(Count(Decisions("show"), "your swing, 0.3"), 4, "three while learning, then a hit at 0.366")
+    Eq(Count(Decisions("show"), "your swing, 0.7"), 4, "and at 0.732")
+    Eq(Count(Decisions("drop"), "no Combat Log line"), 3, "the stranger's, and the other weapon's two")
     local learned = 0
     for _, l in ipairs(ForeverFloatingTextLog.lines) do if l:find("hit after 0.%d+ s too") then learned = learned + 1 end end
     Eq(learned, 2, "two delays logged once each")
     Ok(ForeverFloatingTextDB.swingAnims and ForeverFloatingTextDB.swingAnims["3.10"], "kept in the saved variables")
 end)
 
-Test("in a group nothing new is learned, and a hit outside the swing's window stays dropped", function()
+Test("in a group a delay outside the swing's window takes 5 swings to learn (3 alone), then its hits show", function()
     NewGame()
-    for i = 0, 3 do
+    for i = 0, 5 do
         At(1 + 3 * i, function() Swing(3.10) end)
         At(1.732 + 3 * i, function() Hit() end)
     end
-    Run(14)
-    Eq(Count(Decisions("drop"), "no Combat Log line"), 4, "all four dropped")
-    Eq(ForeverFloatingTextDB.swingAnims, nil, "nothing learned")
+    Run(20)
+    Eq(Count(Decisions("drop"), "no Combat Log line"), 5, "the first five dropped")
+    Eq(Count(Decisions("show"), "your swing, 0.7"), 1, "the sixth shown")
+end)
+
+-- (1.31.69) While a swing time's delays are being learned, its hit outside the window shows when it
+-- can only be the swing's (SWING_QUICK.Stretch)
+Test("a new swing time's hit outside the window: not shown with a second hit, a pet out, or the wrong line", function()
+    NewGame({db = {showMisses = true}})
+    SIM.inGroup = false
+    At(0.1, function() Hit() end)                           -- someone else is on the mob (FFT.Owed)
+    At(1, function() Swing(3.10) end)
+    At(1.620, function() Hit() end)
+    At(1.700, function() Hit() end)                         -- which is the swing's?
+    At(5, function() Swing(3.10, "DODGE") end)
+    At(5.620, function() Hit() end)                         -- its line says it missed
+    At(9, function() Swing(3.10) end)
+    At(9.620, function() Line("SPELL_DAMAGE"); Hit() end)   -- a damage line's own hit
+    At(13, function() SIM.AddUnit("pet", {guid = "Pet-0-1", name = "Wolf"}); Swing(3.10) end)
+    At(13.620, function() Hit() end)                        -- the pet's, maybe
+    Run(16)
+    Eq(Count(Decisions("show"), "your swing"), 0, "none as a swing's")
+    Eq(Count(Decisions("drop"), "no Combat Log line"), 6, "dropped: nothing of yours explains them")
+    Eq(Count(ForeverFloatingTextLog.lines, "2 hits after your swing"), 1, "told once")
+end)
+
+-- The author's 2026-12-12 12:19 log: Bear Form (form 5), every swing "weapon 2.45s", hits 0.484-0.491
+-- or 0.614-0.623 s after it; 29 of the later ones were dropped, as nothing was learned in a form
+Test("Bear Form: both of its swing delays show from the first swing, and are learned for the form", function()
+    NewGame(); SIM.inGroup = false; G.SetForm(5)
+    for i = 0, 2 do
+        At(1 + 6 * i, function() Swing(2.45) end)
+        At(1.487 + 6 * i, function() Hit() end)
+        At(4 + 6 * i, function() Swing(2.45) end)
+        At(4.618 + 6 * i, function() Hit() end)
+    end
+    Run(20)
+    Eq(Count(Decisions("show"), "your swing"), 6, "all six")
+    Ok(ForeverFloatingTextDB.formAnims and ForeverFloatingTextDB.formAnims["f5:2.45"], "learned for the form")
+    Eq(#ForeverFloatingTextDB.formAnims["f5:2.45"], 2, "two delays")
+    Eq(ForeverFloatingTextDB.swingAnims, nil, "not as a weapon's")
+    -- learned, they hold in a group too
+    local kept = ForeverFloatingTextDB.formAnims
+    NewGame({db = {formAnims = kept}}); G.SetForm(5)
+    At(1, function() Swing(2.45) end)
+    At(1.618, function() Hit() end)
+    -- but not out of the form, at the same swing time
+    At(5, function() G.SetForm(nil); Swing(2.45) end)
+    At(5.618, function() Hit() end)
+    Run(7)
+    Eq(Count(Decisions("show"), "your swing, 0.62"), 1, "in the form")
+    Eq(#Decisions("drop"), 1, "not out of it")
+end)
+
+Test("Bear Form in a group, nothing learned yet: a hit outside the window stays dropped", function()
+    NewGame(); G.SetForm(5)
+    At(1, function() Swing(2.45) end)
+    At(1.618, function() Hit() end)
+    Run(3)
+    Eq(#Decisions("show"), 0, "dropped")
+    Ok(ForeverFloatingTextDB.formAnims["f5:2.45"][1].n < 1, "not learned by one")
+end)
+
+-- The same log: an attack that takes the next swing's place. One frame holds its cast and cast line,
+-- an empty report, PLAYER_SWING (no swing line), the damage line and the real hit
+local function Maul(flag)
+    Cast(6807); Hit(nil, 1, nil, 0.4)
+    SIM.Fire("PLAYER_SWING", 2.45, 0)
+    Line("SPELL_DAMAGE"); Hit(nil, 1, flag, 30)
+end
+local function MaulMiss() -- only one report, no damage line
+    Cast(6807); Line("SPELL_MISSED", "DODGE"); Miss("nameplate1", "DODGE")
+    SIM.Fire("PLAYER_SWING", 2.45, 0)
+end
+local function Bear(opt)
+    NewGame(opt); G.SetForm(5)
+    SIM.spells[6807] = {name = "Maul", harmful = true, icon = 2006}
+end
+-- 1711110.536: a stranger's Whirlwind 0.99 s after a Maul was shown as the Maul's swing
+Test("Maul takes the swing's place: one number, its empty report dropped, no later hit taken as the swing's", function()
+    Bear({db = {showMisses = true}})
+    At(1, function() Maul("CRITICAL") end)
+    At(1.47, function() Hit() end) -- someone else's, where a swing's hit would come
+    At(5, function() Maul() end)
+    At(5.99, function() Hit() end) -- and where one delayed by a cast would
+    At(9, MaulMiss) -- known by now: no empty report needed
+    At(9.47, function() Hit() end)
+    Run(12)
+    Eq(Count(Decisions("show"), "your Combat Log line, +0.000s"), 3, "each Maul once, the dodge too")
+    Eq(#Decisions("show"), 3, "nothing else")
+    Eq(Count(Decisions("drop"), "the empty report before your Maul's hit"), 2, "its empty reports")
+    Eq(Count(Decisions("drop"), "no Combat Log line"), 3, "the strangers'")
+    Eq(Count(Decisions("show"), "CRITICAL]"), 1, "the real one shown: the crit")
+end)
+
+-- 1710759.565 and 1711030.684 in the replay: once Maul was known as physical, its empty report
+-- outscored Thorns' number for Thorns' line
+Test("Maul with Thorns in its frame: both numbers show, the empty report takes neither line", function()
+    Bear()
+    ForeverFloatingTextDB.spellSchools = {Maul = 1}
+    At(1, function() -- Thorns on the mob that struck you, as in the log
+        Maul()
+        Line("DAMAGE_SHIELD"); Hit("nameplate2", 8, nil, 3)
+    end)
+    Run(3)
+    Eq(#Decisions("show"), 2, "Thorns and Maul")
+    Eq(Count(Decisions("drop"), "the empty report before your Maul's hit"), 1, "the empty report")
+    local nature = 0
+    for _, l in ipairs(Decisions("show")) do if l:find(" 8]", 1, true) then nature = nature + 1 end end
+    Eq(nature, 1, "Thorns' is one of them")
+end)
+
+Test("Maul's school is learned from its hits, and then they have its icon", function()
+    Bear()
+    for i = 0, 3 do At(1 + 4 * i, function() Maul() end) end
+    Run(16)
+    Eq(ForeverFloatingTextDB.spellSchools.Maul, 1, "physical")
+    Ok(ShownFmts():find("|T2006", 1, true), "with the icon: " .. ShownFmts())
+end)
+
+-- A Stormstrike in a swing's frame is cast beside it: the swing has its own line, and its hit comes
+Test("a Stormstrike in the swing's frame doesn't take its place", function()
+    NewGame()
+    for i = 0, 2 do
+        At(1 + 4 * i, function() Cast(17364); Line("SPELL_DAMAGE"); Hit(); Swing() end)
+        At(1.994 + 4 * i, function() Hit() end)
+    end
+    Run(13)
+    Eq(Count(Decisions("show"), "your swing"), 3, "each swing's own hit")
+    Eq(Count(Decisions("drop"), "the empty report"), 0, "no empty report")
+    Eq(ForeverFloatingTextDB.swingSpells, nil, "nothing learned")
+end)
+
+-- 1710820.775: Demoralizing Roar (no damage) was learned as nature from Thorns' hits beside it
+Test("a damage shield's hit teaches no school to the spell cast beside it", function()
+    NewGame()
+    SIM.spells[99] = {name = "Demoralizing Roar", harmful = true}
+    for i = 0, 3 do At(1 + 3 * i, function() Cast(99); Line("DAMAGE_SHIELD"); Hit("nameplate1", 8) end) end
+    Run(15)
+    Eq((ForeverFloatingTextDB.spellSchools or {})["Demoralizing Roar"], nil, "nothing learned")
+    Eq(Count(Decisions("show"), "your Combat Log line"), 4, "the shield's hits show")
+end)
+
+Test("a druid's nature schools learned before 1.31.69 are learned again, once, but Wrath stays", function()
+    NewGame()
+    SIM.spells[99] = {name = "Demoralizing Roar", harmful = true}
+    SIM.spells[6807] = {name = "Maul", harmful = true}
+    SIM.spells[5176] = {name = "Wrath", harmful = true}
+    local function Saved() -- as saved by 1.31.68
+        ForeverFloatingTextDB.spellSchools = {["Demoralizing Roar"] = 8, Maul = 1, Wrath = 8}
+        ForeverFloatingTextDB.learnVersion = 3
+        G.FFT:CleanLearned()
+    end
+    Saved()
+    Eq(ForeverFloatingTextDB.spellSchools["Demoralizing Roar"], 8, "another class: kept")
+    UnitClass = function() return "Druid", "DRUID" end
+    Saved()
+    Eq(ForeverFloatingTextDB.spellSchools["Demoralizing Roar"], nil, "a druid's: forgotten")
+    Eq(ForeverFloatingTextDB.spellSchools.Maul, 1, "its physical ones kept")
+    Eq(ForeverFloatingTextDB.spellSchools.Wrath, 8, "Wrath is nature: kept")
+    ForeverFloatingTextDB.spellSchools["Demoralizing Roar"] = 8
+    G.FFT:CleanLearned()
+    Eq(ForeverFloatingTextDB.spellSchools["Demoralizing Roar"], 8, "once only")
+    UnitClass = nil
 end)
 
 Test("a hit with its own spell line isn't the swing's at a learned delay", function()
@@ -3597,7 +3768,7 @@ end
 -- The author's saved schools held one spell after two weeks: only the ways used without the
 -- Combat Log taught them.
 Test("an instant spell's school is learned from its hit and line in its cast's frame, seen three times", function()
-    NewGame() -- in a group
+    NewGame({without = UNLISTED}) -- in a group
     for i = 0, 1 do
         At(1 + 3 * i, function() Cast(8042); Line("SPELL_DAMAGE"); Hit("nameplate1", 8) end)
     end
@@ -3614,7 +3785,7 @@ Test("an instant spell's school is learned from its hit and line in its cast's f
 end)
 
 Test("no school is learned from a moment that can be something else's", function()
-    NewGame()
+    NewGame({without = UNLISTED})
     -- two hits in the cast's frame; a hit on another mob; a hit in a swing's frame (its proc's);
     -- a tick's line; a miss
     At(1, function() Cast(8042); Line("SPELL_DAMAGE"); Line("SPELL_DAMAGE"); Hit("nameplate1", 8); Hit("nameplate1", 4) end)
@@ -3932,7 +4103,7 @@ end
 -- (1.31.18) Filter.lua and GameSettings.lua are new files: a /reload with the game running loads
 -- the new Core.lua without them
 Test("updated with the game running (new files not loaded): no error, and login says to restart the game", function()
-    NewGame({without = {["Filter.lua"] = true, ["GameSettings.lua"] = true}})
+    NewGame({without = {["Filter.lua"] = true, ["GameSettings.lua"] = true, ["Spells.lua"] = true, ["Classes.lua"] = true}})
     At(1, function() Swing() end)
     At(1.461, function() Hit() end)
     Run(8)
@@ -4326,6 +4497,286 @@ end)
 -- (1.31.23) The 2026-11-14 11:55 log (solo, a paladin on the same mobs, the game's file beside
 -- it): 16554.234, his Holy Strike crit in the frame of your two Windfury lines shown as yours
 ------------------------------------------------------------------------
+------------------------------------------------------------------------
+-- A mob only you are hitting (1.31.70, FFT.Owed)
+------------------------------------------------------------------------
+Test("alone on a mob: a swing's hit is shown at any delay, until a hit that can't be yours", function()
+    NewGame()
+    SIM.inGroup = false
+    At(1, function() Swing(2.45) end)
+    At(2.466, function() Hit() end)        -- 1.466 s after, as after a Demoralizing Roar (1711024.297)
+    At(5, function() Swing(2.45) end)
+    At(6.2, function() Hit() end)
+    At(6.5, function() Hit() end)          -- no swing left: someone else's
+    At(8, function() Swing(2.45) end)
+    At(9.2, function() Hit() end)          -- and so this one may be too
+    Run(12)
+    Eq(Count(Decisions("show"), "only you on this mob"), 2, "two shown")
+    Eq(#Decisions("drop"), 2, "then strict again")
+    -- another mob has its own count, and this one is yours again after half a minute
+    At(13, function() SIM.target = "nameplate2"; Swing(2.45) end)
+    At(14.2, function() Hit("nameplate2") end)
+    At(40, function() SIM.target = "nameplate1"; Swing(2.45) end)
+    At(41.2, function() Hit() end)
+    Run(43)
+    Eq(Count(Decisions("show"), "only you on this mob"), 4, "both shown")
+end)
+
+Test("alone on a mob: not in a group, with a pet out, after a miss's line, nor past two seconds", function()
+    local function Late(opt)
+        NewGame({db = {showMisses = true}})
+        SIM.inGroup = opt.group or false
+        if opt.pet then SIM.AddUnit("pet", {guid = "Pet-0-1", name = "Wolf"}) end
+        At(1, function() Swing(3.60, opt.missed) end)
+        At(1 + (opt.after or 1.2), function() Hit() end)
+        Run(5)
+        return #Decisions("show")
+    end
+    Eq(Late({}), 1, "alone: shown")
+    Eq(Late({group = true}), 0, "in a group")
+    Eq(Late({pet = true}), 0, "the pet's, maybe")
+    Eq(Late({missed = "DODGE"}), 0, "the swing missed")
+    Eq(Late({after = 2.2}), 0, "too late for a swing")
+end)
+
+Test("alone on a mob: a line just after its hit is the hit's; a spell on its way keeps its own line", function()
+    NewGame()
+    SIM.inGroup = false
+    At(1, function() Hit("nameplate1", 4) end)
+    At(1.034, function() Line("SPELL_DAMAGE") end)
+    At(5, function() Cast(133) end)
+    At(5.8, function() Line("SPELL_DAMAGE") end)
+    At(5.85, function() Hit("nameplate1", 1) end)
+    Run(8)
+    Eq(Count(Decisions("show"), "only you on this mob"), 1, "the first")
+    Eq(#Decisions("drop"), 1, "not the physical hit with Fireball's line")
+end)
+
+Test("alone on a mob: a swing that killed lands within 0.8 s, later hits are someone else's", function()
+    NewGame()
+    SIM.inGroup = false
+    At(1, function() Swing(2.85); Line("PARTY_KILL") end)
+    At(2.262, function() Hit() end) -- 100240.446 in the 2026-11-22 log
+    Run(4)
+    Eq(#Decisions("show"), 0, "not shown")
+end)
+
+------------------------------------------------------------------------
+-- What the game's spells do (1.31.70, Spells.lua)
+------------------------------------------------------------------------
+Test("a listed spell's numbers have its icon from its first cast, ticks too; a spell that never hits blocks none", function()
+    NewGame()
+    SIM.spells[8921] = {name = "Moonfire", harmful = true, icon = 1008}
+    SIM.spells[9898] = {name = "Demoralizing Roar", harmful = true, icon = 1011}
+    At(1, function() Cast(8921); Line("SPELL_DAMAGE"); Hit("nameplate1", 64) end)
+    At(3.9, function() Cast(9898) end)
+    At(4, function() Line("SPELL_PERIODIC_DAMAGE"); Hit("nameplate1", 64) end)
+    At(7, function() Line("SPELL_PERIODIC_DAMAGE"); Hit("nameplate1", 64) end)
+    Run(9)
+    local I = "|T1008:0|t %s"
+    Eq(ShownFmts(), table.concat({I, I, I}, " | "), "Moonfire's, all three")
+    Eq(ForeverFloatingTextDB.spellSchools["Demoralizing Roar"], nil, "and no school for the roar")
+end)
+
+Test("the table puts a wrong lesson right, and a spell it doesn't list is left alone", function()
+    NewGame()
+    ForeverFloatingTextDB.spellSchools = {["Earth Shock"] = 4, Mystery = 32}
+    SIM.spells[8042].name = "Earth Shock"
+    At(1, function() Cast(8042) end)
+    Run(2)
+    Eq(ForeverFloatingTextDB.spellSchools["Earth Shock"], 8, "Nature")
+    Eq(ForeverFloatingTextDB.spellSchools.Mystery, 32, "kept")
+end)
+
+Test("every row of Spells.lua: one school, and a tick period with its ticks", function()
+    local src, rows = READ("Spells.lua"), 0
+    local part = src:match("local FACTS = {\n(.-)\n}\n")
+    for l in (part .. "\n"):gmatch("(.-)\n") do
+        local id, school, rest = l:match("^    %[(%d+)%] = {(%d+)(.-)}, %-%- .+$")
+        Ok(id, "a row: " .. l)
+        Ok(({[1] = 1, [2] = 1, [4] = 1, [8] = 1, [16] = 1, [32] = 1, [64] = 1})[tonumber(school)] or tonumber(school) < 128, "a school: " .. l)
+        Ok(rest == "" or rest:match("^, [%d.]+, %d+$") or rest:match("^, [%d.]+, %d+, [%d.]+$"), "a period and ticks: " .. l)
+        rows = rows + 1
+    end
+    Ok(rows > 100, "the rows")
+end)
+
+Test("Lightning Shield's number has its icon while the buff is on you; a damage shield's (Thorns) never has one", function()
+    NewGame()
+    SIM.spells[945] = {name = "Lightning Shield", helpful = true, icon = 1021}
+    SIM.spells[467] = {name = "Thorns", helpful = true, icon = 1022}
+    C_UnitAuras = {GetPlayerAuraBySpellID = function(id) return (id == 945 or id == 467) and {spellId = id} or nil end}
+    At(1, function() Line("SPELL_DAMAGE"); Hit("nameplate1", 8) end)
+    At(3, function() Line("DAMAGE_SHIELD"); Hit("nameplate1", 8) end)
+    Run(5)
+    C_UnitAuras = nil
+    Eq(#Decisions("show"), 2, "both shown")
+    Eq(ShownFmts(), "|T1021:0|t %s | nil", "the first with its icon")
+end)
+
+Test("Regrowth's ticks have its icon, next to Rejuvenation's; never learned without the table", function()
+    for _, listed in ipairs({true, false}) do
+        NewGame({without = not listed and UNLISTED or nil})
+        TwoFriends()
+        SIM.instance = false
+        SIM.spells[774] = {name = "Rejuvenation", helpful = true, icon = 2005}
+        SIM.spells[8936] = {name = "Regrowth", helpful = true, icon = 2006}
+        local guid = SIM.units.party1.guid
+        local function HealCast(id)
+            G.castN = G.castN + 1
+            local cg = "Cast-3-0-0-" .. id .. "-" .. G.castN
+            SIM.Fire("UNIT_SPELLCAST_SENT", "player", SIM.units.party1.name, cg, id)
+            SIM.Fire("UNIT_SPELLCAST_SUCCEEDED", "player", cg, id)
+            Line("SPELL_CAST_SUCCESS")
+        end
+        local function Tick() Line("SPELL_PERIODIC_HEAL"); HealOn("party1", 50) end
+        At(1, function() HealCast(8936); Line("SPELL_HEAL"); HealOn("party1", 200) end)
+        At(1.135, function() HealCast(774) end)
+        At(4.03, Tick)  -- Regrowth's, also 0.105 s before Rejuvenation's beat (1710777.263)
+        At(4.22, Tick)  -- Rejuvenation's
+        At(7.0, Tick)
+        At(16.0, Tick)
+        Run(18)
+        local R, J = "|T2006:0|t +%s %s", "|T2005:0|t +%s %s"
+        if listed then
+            Eq(HealFmts(), table.concat({R, R, J, R, R}, " | "), "each its own")
+        else
+            Eq(Count({HealFmts()}, "|T2006:0|t +%s %s | |T2006:0|t"), 0, "no tick's")
+        end
+    end
+end)
+
+------------------------------------------------------------------------
+-- How each class fights (1.31.71, Classes.lua)
+------------------------------------------------------------------------
+local function As(class, race)
+    UnitClass = function() return class, class, 1 end
+    UnitRace = function() return race, race, 1 end
+end
+
+Test("Thunder Clap, a cast the game calls not harmful, is shown on every mob it hits", function()
+    NewGame(); As("WARRIOR")
+    SIM.spells[6343] = {name = "Thunder Clap", icon = 1031}
+    At(1, function()
+        Cast(6343)
+        for i = 1, 2 do Line("SPELL_DAMAGE"); Hit("nameplate" .. i, 1) end
+        Hit("nameplate2", 1) -- a stranger's, with no line
+    end)
+    Run(3)
+    Eq(#Decisions("show"), 2, "its two hits")
+    Eq(#Decisions("drop"), 1, "not the stranger's")
+    Eq(ShownFmts(), "|T1031:0|t %s | |T1031:0|t %s", "with its icon")
+end)
+
+Test("a rogue's poison and Blade Flurry are shown with their icons; another class's aren't known so", function()
+    for _, class in ipairs({"ROGUE", "MAGE"}) do
+        NewGame(); As(class); KnownSchools()
+        SIM.spells[8685] = {name = "Instant Poison II", icon = 1032}
+        SIM.spells[1230700] = {name = "Blade Flurry", icon = 1033}
+        At(1, function() Cast(1230700) end)
+        At(3, function() Swing(1.70) end)
+        At(3.1, function()
+            Line("SPELL_DAMAGE"); Hit("nameplate1", 8) -- the poison, at the mob you swung at
+        end)
+        At(3.46, function() Hit("nameplate1", 1) end)
+        At(6, function() Swing(1.70) end)
+        At(6.3, function() Line("SPELL_DAMAGE"); Hit("nameplate2", 1) end) -- Blade Flurry, at another
+        At(6.46, function() Hit("nameplate1", 1) end)
+        Run(9)
+        local rogue = class == "ROGUE"
+        Eq(Count(Decisions("show"), "[nameplate2 "), rogue and 1 or 0, class .. ": Blade Flurry's")
+        Eq(Count({ShownFmts()}, "|T1032:0|t"), rogue and 1 or 0, class .. ": the poison's icon")
+        Eq(Count({ShownFmts()}, "|T1033:0|t"), rogue and 1 or 0, class .. ": Blade Flurry's icon")
+    end
+end)
+
+Test("Deep Wound's hits are shown; named from the second on, by its 3 s beat", function()
+    NewGame(); As("WARRIOR")
+    SIM.spells[412613] = {name = "Deep Wound", icon = 1034}
+    for i = 1, 3 do At(3 * i, function() Line("SPELL_DAMAGE"); Hit("nameplate2", 1) end) end
+    At(10, function() Hit("nameplate2", 1); Line("SPELL_DAMAGE") end) -- a stranger's, before your line
+    Run(12)
+    Eq(ShownFmts(), "nil | |T1034:0|t %s | |T1034:0|t %s", "three shown")
+    Eq(#Decisions("drop"), 1, "the stranger's dropped")
+end)
+
+Test("Multi-Shot's hit on a second mob is shown, and leaves the shot in the air at the first its own", function()
+    NewGame(); As("HUNTER")
+    SIM.spells[2643] = {name = "Multi-Shot", harmful = true, icon = 1035}
+    SIM.spells[75] = {name = "Auto Shot", harmful = true, icon = 1036}
+    ForeverFloatingTextDB.spellSchools = {["Auto Shot"] = 1}
+    At(1, function() Cast(2643) end)
+    At(1.25, function() Cast(75) end)
+    At(1.82, function() Line("SPELL_DAMAGE"); Hit("nameplate2", 1) end)
+    At(1.84, function() Line("SPELL_DAMAGE"); Hit("nameplate1", 1) end)
+    At(1.88, function() Line("RANGE_DAMAGE"); Hit("nameplate1", 1) end)
+    Run(4)
+    Eq(#Decisions("show"), 3, "all three")
+end)
+
+Test("a new weapon's delay is learned in a group too, from 5 swings that agree; scattered hits teach none", function()
+    for _, case in ipairs({{d = 0.36, spread = 0, want = true}, {d = 0.36, spread = 0.03, want = false}}) do
+        NewGame(); As("WARRIOR")
+        SIM.inGroup = true
+        for i = 0, 7 do
+            At(1 + 4 * i, function() Swing(3.10) end)
+            At(1 + 4 * i + case.d + case.spread * (i % 8 - 4), function() Hit() end)
+        end
+        Run(34)
+        local list = (ForeverFloatingTextDB.swingAnims or {})["3.10"] or {}
+        local known = false
+        for _, c in ipairs(list) do if c.n >= 3 and math.abs(c.d - 0.36) < 0.01 then known = true end end
+        Eq(known, case.want, "spread " .. case.spread)
+    end
+end)
+
+Test("nothing learned yet: a hasted swing's hit is looked for at 0.464 s, less by as much", function()
+    NewGame(); As("WARRIOR")
+    SIM.inGroup = true
+    At(1, function() Swing(3.60) end)
+    At(1.464, function() Hit() end)
+    At(5, function() Swing(2.77) end)
+    At(5.357, function() Hit() end)
+    Run(8)
+    Eq(#Decisions("show"), 2, "both swings shown")
+end)
+
+Test("/fft spells names the attacks in your spellbook the addon doesn't know", function()
+    NewGame()
+    SIM.spells[348] = {name = "Immolate", harmful = true}
+    SIM.spells[8921] = {name = "Moonfire", harmful = true}
+    SIM.spells[999001] = {name = "New Strike", harmful = true}
+    SIM.spells[999002] = {name = "Old Strike", harmful = true}
+    SIM.spells[999003] = {name = "Some Buff", helpful = true}
+    ForeverFloatingTextDB.spellSchools = {["Old Strike"] = 1}
+    local ids = {8921, 999001, 999002, 999003, 999001}
+    C_SpellBook = {
+        GetNumSpellBookSkillLines = function() return 1 end,
+        GetSpellBookSkillLineInfo = function() return {itemIndexOffset = 0, numSpellBookItems = #ids} end,
+        GetSpellBookItemInfo = function(slot) return {spellID = ids[slot], isPassive = false, itemType = 1} end,
+    }
+    local said, old = {}, print
+    print = function(...) said[#said + 1] = table.concat({...}, " ") end
+    SlashCmdList.FOREVERFLOATINGTEXT("spells")
+    C_SpellBook = nil
+    SlashCmdList.FOREVERFLOATINGTEXT("spells")
+    print = old
+    Ok((said[1] or ""):find("3 attack spells in your spellbook: 1 known from the start, 1 learned", 1, true), "counted: " .. tostring(said[1]))
+    Ok((said[2] or ""):find("not known yet: New Strike.", 1, true), "named: " .. tostring(said[2]))
+    Ok((said[3] or ""):find("can't be read", 1, true), "without the spellbook: " .. tostring(said[3]))
+end)
+
+Test("Serpent Sting's ticks, counted from the arrow's landing, have its icon", function()
+    NewGame(); As("HUNTER")
+    SIM.spells[1978] = {name = "Serpent Sting", harmful = true, icon = 1037}
+    At(1, function() Cast(1978) end)
+    for i = 1, 5 do At(1.7 + 3 * i, function() Line("SPELL_PERIODIC_DAMAGE"); Hit("nameplate1", 8) end) end
+    Run(19)
+    local I = "|T1037:0|t %s"
+    Eq(ShownFmts(), table.concat({I, I, I, I, I}, " | "), "all five")
+    UnitClass, UnitRace = nil, nil
+end)
+
 Test("a hit of a school you aren't known to deal takes no line of yours: your Windfury keeps both", function()
     NewGame(); Shaman(); KnownSchools()
     At(1, function() Swing(3.40) end)

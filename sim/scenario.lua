@@ -57,6 +57,8 @@ end
 local ns = {}
 local ADDON_FILES = {
     {"Core.lua", Patch(SRC_Core_lua, CONFIG.patches)},
+    {"Spells.lua", SRC_Spells_lua},
+    {"Classes.lua", SRC_Classes_lua},
     {"Filter.lua", SRC_Filter_lua},
     {"GameSettings.lua", SRC_GameSettings_lua},
     {"Spots.lua", SRC_Spots_lua},

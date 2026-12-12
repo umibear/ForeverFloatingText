@@ -181,7 +181,8 @@ end
 -- A tick's line ("hot") is a spell of yours cast on that unit when it lands on that spell's beat:
 -- a whole number of its periods after the cast (HotBeat). The period is learned (db.healTickers,
 -- spell name -> seconds) from casts that were the only one on that unit in the last ICON_HOT_WINDOW s
--- that neither healed at once nor cured. Without the beat, ticks from something else took a
+-- that neither healed at once nor cured; a spell that does heal at once (Regrowth) has its period from
+-- Spells.lua alone (1.31.70: its ticks never had an icon). Without the beat, ticks from something else took a
 -- spell's icon: the author's 2026-11-27 healer log, Healing Stream Totem's ticks (from the totem,
 -- every 2 s on the whole group) on someone his Cure Disease had found nothing to cure on took Cure
 -- Disease's. There every tick of his own is "Riptide", 3.000 s apart from its cast.
@@ -324,7 +325,7 @@ local function HealIcon(h, lineAt, kind)
     for i = #iconCasts, 1, -1 do
         local c = iconCasts[i]
         if c.guid == h.guid and c.t < lineAt and lineAt - c.t <= ICON_HOT_WINDOW
-            and not c.direct and not Cured(c) and not newest[c.name] then
+            and (not c.direct or tickers[c.name]) and not Cured(c) and not newest[c.name] then
             newest[c.name] = c
             names = names + 1
         end
@@ -332,6 +333,7 @@ local function HealIcon(h, lineAt, kind)
     -- learning: the only such spell on this unit notes the line for its cast's vote (also once
     -- learned, so a wrong period is replaced)
     local only = names == 1 and newest[next(newest)]
+    if only and only.direct then only = nil end
     local off = only and lineAt - only.t
     if only and not only.voted and off <= 15 + HOT_LEARN then
         only.offs = only.offs or {}
@@ -340,16 +342,19 @@ local function HealIcon(h, lineAt, kind)
         if p then Vote(only, p) end
     end
     if h.crowded then return end
-    local fit, beat
+    local fit, beat, dev, dev2
     local tol = HotBeat()
     for name, c in pairs(newest) do
         local k = tickers[name] and Beat(lineAt - c.t, tickers[name], tol)
         if k then
-            if fit then return end -- two spells' beats: either's
-            fit, beat = c, k
+            local d = math.abs(lineAt - c.t - k * tickers[name])
+            if not dev or d < dev then fit, beat, dev, dev2 = c, k, d, dev elseif not dev2 or d < dev2 then dev2 = d end
         end
     end
     if not fit then return end
+    -- two spells' beats: the clearly nearer one's (1.31.70: Regrowth and Rejuvenation cast 0.13 s
+    -- apart, the author's 2026-12-12 log, 1710777.263), else either's
+    if dev2 and dev2 - dev < 0.06 then return end
     -- one tick per beat: a second on it (a totem's, a frame or two from the spell's own) isn't its
     fit.beats = fit.beats or {}
     if fit.beats[beat] then return end
@@ -364,6 +369,7 @@ function FFT:OnPlayerCast(castGUID, spellID)
     if not spellID or not Plain(C_Spell.IsSpellHelpful(spellID)) then return end
     local name = Plain(C_Spell.GetSpellName(spellID))
     if not name then return end
+    FFT.SeedSpell(name) -- (1.31.70) its ticks' period, from Spells.lua
     local now = GetTime()
 
     local targetName = (not IsSecret(castGUID) and castGUID) and sentTargets[castGUID]

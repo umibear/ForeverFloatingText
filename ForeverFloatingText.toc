@@ -2,10 +2,12 @@
 ## Title: Forever Floating Text
 ## Notes: Floating combat text that shows only your own numbers. /fft
 ## Author: umibear
-## Version: 1.31.68
+## Version: 1.31.71
 ## X-Website: https://github.com/umibear/ForeverFloatingText
 ## SavedVariables: ForeverFloatingTextDB, ForeverFloatingTextLog
 Core.lua
+Spells.lua
+Classes.lua
 Filter.lua
 GameSettings.lua
 Spots.lua

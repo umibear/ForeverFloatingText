@@ -957,7 +957,7 @@ local SWING_MIN, SWING_MAX = 0.40, 0.55
 SWING_MIN = 0.39
 -- In a form the hit comes sooner: Ghost Wolf (GetShapeshiftFormID() 16 = SHAMAN_GHOST_WOLF_FORM,
 -- Blizzard_FrameXMLBase/Constants.lua) 0.331 or 0.396 s after PLAYER_SWING, with Flurry 0.292
--- (the author's 2026-11-08 logs). Other forms (a druid's) keep the normal timing until measured.
+-- (the author's 2026-11-08 logs). A druid's forms learn theirs as a weapon does (SWING_QUICK.BODY).
 -- The weapon's swing time doesn't set the delay: under an attack speed buff "weapon 2.54s" swings
 -- still hit after 0.461 s (20 of 20, the 2026-11-09 09:59 log). Only Flurry shortens it (0.415),
 -- and the normal window takes both.
@@ -987,6 +987,26 @@ end
 -- game's file beside it: 23 of 23 swings at "weapon 2.95s" hit after 0.408-0.417 s, 22 of 22 at
 -- 3.30 s after 0.459-0.468.
 local SWING_QUICK = {own = 0.415, extra = 0.472, proc = 0.91, split = 0.438}
+-- (1.31.69) Forms with a body of their own swing with its attack animations, whatever weapon is worn:
+-- Bear Form (GetShapeshiftFormID() 5, 2.45 s swings) lands after 0.484-0.491 or 0.614-0.623 s, in no
+-- order (the author's 2026-12-12 log, the game's file beside it: 50 of 50 with no cast). Nothing was
+-- learned in a form before, so over half of those were dropped for good. Their delays are learned
+-- as a weapon's are, under the form and swing time ("f5:2.45"), kept apart from the weapons'
+-- (ForeverFloatingTextDB.formAnims). The IDs: Blizzard_FrameXMLBase/Constants.lua (cat 1, tree 2,
+-- travel 3, aquatic 4, bear 5, flight 27, moonkin 31 and 35) and 8, Camelot's bear. Any other form ID (a
+-- stance, stealth) leaves the body and its weapon as they are: the weapon's delays.
+SWING_QUICK.BODY = {[1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [8] = true, [27] = true, [31] = true, [35] = true}
+function SWING_QUICK.List(key) -- the delays seen at this key: {{d, n}, ..., seen = time}
+    if not key or not db then return nil end
+    local all = key:sub(1, 1) == "f" and db.formAnims or key:sub(1, 1) ~= "f" and db.swingAnims
+    local list = all and all[key]
+    return type(list) == "table" and list or nil
+end
+function SWING_QUICK.Seen(key) -- how many swings taught it
+    local n = 0
+    for _, c in ipairs(SWING_QUICK.List(key) or {}) do n = n + c.n end
+    return n
+end
 SWING_QUICK.delays = {} -- "2.95" -> {quick = n, normal = n} (fields, not locals: Lua allows 200 a file)
 function SWING_QUICK.Key(speed)
     speed = Plain(speed)
@@ -1019,13 +1039,20 @@ end
 -- A weapon's swings may hit after more than one delay: the author's 2026-11-10 18:53 log (solo, a
 -- new weapon, "weapon 3.10s", the game's file beside it) has plain swings at 0.360-0.373,
 -- 0.464-0.468 and 0.728-0.734 s in no order; the outer two fell outside the swing window. So the
--- delays are learned per swing time, outside a group only, from a plain swing whose only physical
+-- delays are learned per swing time (in a group more strictly, GROUP_WEIGHT), from a plain swing whose only physical
 -- hit on its mob came 0.15-0.80 s after it (no cast, no proc, the swing's own line agreeing hit or
 -- miss: Sight), and from a plain swing taken in its window (ResolveSwing). One seen 3 times is a
 -- delay of that weapon (`ForeverFloatingTextDB.swingAnims`, kept across sessions; /fft forget
 -- clears it): a hit within 0.025 s of it is the swing's, in a group too.
 SWING_QUICK.ANIM_TOL = 0.025
 SWING_QUICK.ANIM_SEEN = 3
+-- (1.31.71) In a group too, but there a delay takes 5 swings, all within 0.01 s of each other: a swing's
+-- own hits come within 0.005 s, strangers' anywhere. Before, nothing was learned in a group, and a weapon
+-- first used in a dungeon cost nearly half the swings: the author's 13 group logs with the game's file,
+-- replayed with nothing learned, showed 933 of his 2187 swings, and 1652 with his weapons learned;
+-- with this, 1537.
+SWING_QUICK.GROUP_WEIGHT = 0.6
+SWING_QUICK.GROUP_NEAR = 0.01
 -- With a learned delay of 0.6 s or more ("long"), from the same log: a cast before the hit moves
 -- it to 1.495 s (the others' to 0.995 as before); after a Windfury proc the second attack comes
 -- 0.755 s after the lines and the swing's own hit 0.755 s plus that delay after them (else 0.50
@@ -1074,7 +1101,7 @@ end
 -- `sorted`): it was built and sorted anew for each swing and each Windfury look.
 SWING_QUICK.sorted = {} -- swing time -> {list = the saved list it was made from, out = the delays or false}
 function SWING_QUICK.Anims(key)
-    local list = key and db and db.swingAnims and db.swingAnims[key]
+    local list = SWING_QUICK.List(key)
     if not list then return nil end
     local kept = SWING_QUICK.sorted[key]
     if kept and kept.list == list then return kept.out or nil end
@@ -1121,8 +1148,23 @@ function SWING_QUICK.DelaysFor(key)
         end
         for _, d in ipairs(near and SWING_QUICK.Anims(near) or {}) do out[#out + 1] = d * s / nearS end
     end
+    if #out == 0 then out[1] = SWING_QUICK.Start(s) end
     table.sort(out)
     return #out > 0 and out or nil
+end
+-- (1.31.71) Nothing learned for this weapon yet, at a swing time faster than its slowest seen: 0.464 s
+-- there, less by as much as the swing is faster. Every one of the author's 20 weapons hit after 0.464 s (or
+-- that and 0.364 / 0.731) at its own speed, and haste scaled it. His 13 group logs with nothing
+-- learned: 1537 of 2187 swings shown with this, 1490 without, strangers' 303 and 316.
+SWING_QUICK.START = 0.464
+function SWING_QUICK.Start(s)
+    local slowest
+    for k in pairs(SWING_QUICK.recent) do
+        local ks = tonumber(k)
+        if ks and (not slowest or ks > slowest) then slowest = ks end
+    end
+    if not slowest or s > slowest * 0.97 then return nil end
+    return SWING_QUICK.START * s / slowest
 end
 -- A swing time whose learned delays all lie outside the plain window goes by them alone: the plain
 -- hit only at a learned delay, a cast-delayed one at the delay + CastAdd (x 2.15), after a proc at
@@ -1134,7 +1176,7 @@ end
 -- several delays learns them one by one). A swing time with a learned delay inside the plain
 -- window is as before, and so is one whose delays are only scaled from another's (DelaysFor).
 function SWING_QUICK.Only(sw)
-    local list = sw.speed and db and db.swingAnims and db.swingAnims[sw.speed]
+    local list = SWING_QUICK.List(sw.speed)
     local own = list and SWING_QUICK.Anims(sw.speed)
     if not own then return end
     local seen, pending = 0, 0
@@ -1233,29 +1275,35 @@ function SWING_QUICK.Weapon()
     db.swingWeapon = id
 end
 function SWING_QUICK.Forget(now) -- swing times not swung at for KEEP_SECONDS
-    for key, list in pairs(db.swingAnims or {}) do
-        if type(list) == "table" then
-            if type(list.seen) ~= "number" then list.seen = now
-            elseif now - list.seen > SWING_QUICK.KEEP_SECONDS then db.swingAnims[key] = nil end
+    for _, all in ipairs({db.swingAnims or {}, db.formAnims or {}}) do
+        for key, list in pairs(all) do
+            if type(list) == "table" then
+                if type(list.seen) ~= "number" then list.seen = now
+                elseif now - list.seen > SWING_QUICK.KEEP_SECONDS then all[key] = nil end
+            end
         end
     end
 end
 
 function SWING_QUICK.AddAnim(key, d, why)
-    if not key or not db or IsInGroup() then return end
-    db.swingAnims = db.swingAnims or {}
-    local list = db.swingAnims[key] or {}
-    db.swingAnims[key] = list
+    if not key or not db then return end
+    local group = IsInGroup()
+    local weight = group and SWING_QUICK.GROUP_WEIGHT or 1
+    local near = group and SWING_QUICK.GROUP_NEAR + FrameSlack() or 0.02
+    local where = key:sub(1, 1) == "f" and "formAnims" or "swingAnims"
+    db[where] = db[where] or {}
+    local list = db[where][key] or {}
+    db[where][key] = list
     list.seen = time and time() or 0
     SWING_QUICK.sorted[key] = nil -- its sorted delays are made again (SWING_QUICK.Anims)
     local best
     for _, c in ipairs(list) do
-        if math.abs(c.d - d) <= 0.02 and (not best or math.abs(c.d - d) < math.abs(best.d - d)) then best = c end
+        if math.abs(c.d - d) <= near and (not best or math.abs(c.d - d) < math.abs(best.d - d)) then best = c end
     end
     if not best then best = {d = d, n = 0}; list[#list + 1] = best end
     local was = best.n >= SWING_QUICK.ANIM_SEEN
-    best.d = (best.d * best.n + d) / (best.n + 1)
-    best.n = best.n + 1
+    best.d = (best.d * best.n + d * weight) / (best.n + weight)
+    best.n = best.n + weight
     local total = 0
     for _, c in ipairs(list) do total = total + c.n end
     if total > 60 then -- newer swings count more
@@ -1292,6 +1340,7 @@ function FFT.Rekey(from, to)
     for _, sw in ipairs(swings) do if sw.plate == from then sw.plate = to end end
     for _, c in ipairs(ownCasts) do if c.plate == from then c.plate = to end end
     if dots[from] and not dots[to] then dots[to], dots[from] = dots[from], nil end
+    FFT.sharedAt[to], FFT.sharedAt[from] = FFT.sharedAt[from], nil
 end
 function FFT.IsTarget(unit)
     local ok, same = pcall(UnitIsUnit, unit, "target")
@@ -1321,6 +1370,7 @@ function FFT.Adopt(key)
         if Same(sw) then
             if dots[sw.plate] and not dots[key] then dots[key], dots[sw.plate] = dots[sw.plate], nil end
             Log("  your swing %.3f s ago was at this target under its nameplate: it goes on under your target", GetTime() - sw.t)
+            FFT.sharedAt[key] = FFT.sharedAt[key] or sw.sharedAt
             sw.plate = key
         end
     end
@@ -1391,10 +1441,12 @@ function FFT:OnSwing(swingType, swingDuration)
         hand = Plain(swingType)}
     local sw = swings[#swings]
     sw.guid, sw.epoch = FFT.TargetMark() -- (1.31.22) whom it was at (FFT.Adopt)
-    if not form and not sw.ranged then
-        SWING_QUICK.Weapon() -- (1.31.16) the learned delays are the weapon's in your main hand
+    if not (form and SWING_BY_FORM[form]) and not sw.ranged then
+        local body = form and SWING_QUICK.BODY[form]
+        if not body then SWING_QUICK.Weapon() end -- (1.31.16) the learned delays are the weapon's in your main hand
         sw.speed = SWING_QUICK.Key(swingDuration)
-        local learned = sw.speed and db.swingAnims and db.swingAnims[sw.speed]
+        if body and sw.speed then sw.speed = ("f%d:%s"):format(form, sw.speed) end -- (1.31.69) the form's own
+        local learned = SWING_QUICK.List(sw.speed)
         if learned then learned.seen = time and time() or 0 end -- still swung at (SWING_QUICK.Forget)
         sw.quick = SWING_QUICK.Is(sw.speed)
         if sw.quick then sw.expected, sw.own = SWING_QUICK.own, SWING_QUICK.own end
@@ -1417,12 +1469,12 @@ function FFT:OnSwing(swingType, swingDuration)
     local at = swings[#swings].plate and plates[swings[#swings].plate]
     at = at and at.unit and (", at " .. at.unit) or (swings[#swings].plate and ", at your target (no nameplate)" or ", at no plate")
     if form then
-        Log("your swing (%s, weapon %s, form %d%s%s)", S(swingType), speed, form,
-            SWING_BY_FORM[form] and "" or ": timing not measured, normal used", at)
+        Log("your swing (%s, weapon %s, form %d%s)", S(swingType), speed, form, at)
     else
         Log("your swing (%s, weapon %s%s)", S(swingType), speed, at)
     end
     SWING_QUICK.MarkExtra(sw, now)
+    if not sw.ranged then SWING_QUICK.NoteCastIn(sw) end
     FFT:NoteOwnAction()
 end
 
@@ -1468,6 +1520,7 @@ function FFT:OnOwnCast(spellID, castGUID)
             Log("your cast %s (id %s, not harmful or helpful: not matched)",
                 S(C_Spell.GetSpellName(spellID)), tostring(spellID))
             -- (1.31.61) a trap is such a cast: its damage comes when a mob walks in (FFT.PlacedVote)
+            if type(castName) == "string" then FFT.SeedSpell(castName) end
             if type(castName) == "string" and sent ~= false then
                 FFT.placed[#FFT.placed + 1] = {t = t, name = castName, spell = spellID}
                 while FFT.placed[1] and t - FFT.placed[1].t > FFT.PLACED_WINDOW do table.remove(FFT.placed, 1) end
@@ -1477,6 +1530,7 @@ function FFT:OnOwnCast(spellID, castGUID)
     end
     local name = Plain(C_Spell.GetSpellName(spellID))
     if not name then return end
+    FFT.SeedSpell(name) -- (1.31.70) what Spells.lua knows of it
     local now = GetTime()
     local plate = FFT.TargetPlate()
     local at = plate and plates[plate]
@@ -1572,6 +1626,7 @@ function FFT:OnMinionCast(unit, spellID)
         Log("your minion %s: %s (helpful, not matched)", unit, name)
         return
     end
+    FFT.SeedMinion(spellID) -- (1.31.70)
     local now = GetTime()
     local plate, why = MinionTarget(unit)
     minionCasts[#minionCasts + 1] = {t = now, id = spellID, name = name, unit = unit, plate = plate, claimed = {}}
@@ -1654,6 +1709,19 @@ function FFT:CleanLearned()
             Log("1.31.67: forgot the heal tick periods learned so far, to learn them again")
         end
         db.learnVersion = 3
+    end
+    -- 1.31.69: a damage shield's hits could teach a spell its school (FFT.SchoolFromLine): a druid's
+    -- nature ones are learned again, in three casts each. Not Wrath (5176), which is nature: without
+    -- it 5 of its numbers were dropped in the replays of the author's druid logs.
+    if db.learnVersion < 4 then
+        local ok, _, class = pcall(UnitClass, "player")
+        local druid, wrath = ok and Plain(class) == "DRUID", Plain(C_Spell.GetSpellName(5176))
+        if druid and wrath then
+            for name, school in pairs(db.spellSchools or {}) do
+                if school == 8 and name ~= wrath then db.spellSchools[name] = nil end
+            end
+        end
+        if wrath or not druid then db.learnVersion = 4 end
     end
     SWING_QUICK.Forget(time and time() or 0) -- (1.31.16) swing delays of swing times long unused
     -- 1.14.0 kept minion schools by spell name ("Attack"); from 1.14.1 they're by spell ID
@@ -1903,8 +1971,8 @@ local function SwingFor(now, plate, meleeOnly, missed, hit)
     local slack = FrameSlack()
     for _, sw in ipairs(swings) do
         local d = now - sw.t
-        local fits = true
-        if missed ~= nil and SWING_QUICK.Missed and not sw.used and sw.plate == plate then
+        local fits = not SWING_QUICK.ByCast(sw) -- (1.31.69) a Maul's has no hit of its own to come
+        if fits and missed ~= nil and SWING_QUICK.Missed and not sw.used and sw.plate == plate then
             local swMissed = SWING_QUICK.Missed(sw)
             fits = swMissed == nil or swMissed == missed
         end
@@ -1998,6 +2066,7 @@ local function SwingFor(now, plate, meleeOnly, missed, hit)
                 sw.waitLate = sw.waitLate or cast
                 return sw, d, true
             end
+            if SWING_QUICK.Stretch(sw, now, d, hit) then return sw, d, false, true end
         end
     end
 end
@@ -2576,13 +2645,16 @@ end
 -- file was at Lua's limit of 200 local variables.
 FFT.DISPEL_KINDS = {purge = true, cleanse = true, steal = true, dispelFailed = true, broke = true}
 -- The game loads a file new to the .toc only when it starts, not on /reload: updated while the
--- game runs, this file would call what isn't there yet. So each of those two files' functions
+-- game runs, this file would call what isn't there yet. So each of those files' functions
 -- called from outside it starts as one that does nothing, and login says to restart the game.
 function FFT.NotLoaded() end
 for _, name in ipairs({"OwnFilterInUse", "OwnFilterReady", "SetupReminder", "WriteOwnClogFilter", -- Filter.lua
     "ApplyBlizzardText", "ApplyBlizzardCombatTextFrame", "CombatTextState", "RestoreBlizzardTextForLogout",
     "LogCombatTextCVars", "ResetBlizzardCVars", "TotemPlatesReminder", "EnemyPlatesNotice", "ListCVars",
-    "FeedWanted"}) do -- GameSettings.lua
+    "FeedWanted", -- GameSettings.lua
+    "SeedSpell", "SeedMinion", "NoDamage", "MomentFact", "TrapFor", "UnseenSearing",
+    "BuffStrikes", "SpellStatus", -- Spells.lua (1.31.70)
+    "ClassProc", "NoteProc"}) do -- Classes.lua (1.31.71)
     FFT[name] = FFT.NotLoaded
 end
 
@@ -3051,7 +3123,9 @@ end
 -- Hawk landed).
 -- miss (1.31.68): the hit was a miss; one in its moment isn't a cast's with a cast bar, whose miss
 -- comes when it lands (FFT.HadCastBar: Thorns resisted as Wrath's cast ended marked Wrath landed)
-local function MarkLanded(school, now, momentOnly, miss)
+-- plate (1.31.71): a spell in the air at another mob hasn't landed: a Multi-Shot's hit on a second mob
+-- marked the hunter's Auto Shot landed, whose own hit was dropped
+local function MarkLanded(school, now, momentOnly, miss, plate)
     for _, c in ipairs(ownCasts) do
         if not c.landed and math.abs(now - c.t) <= SAME_MOMENT and not (miss and FFT.HadCastBar(c.name)) then
             local known = SpellSchool(c.name)
@@ -3061,7 +3135,8 @@ local function MarkLanded(school, now, momentOnly, miss)
     if not school or momentOnly then return end
     for _, c in ipairs(ownCasts) do
         local dt = now - c.t
-        if not c.landed and dt > SAME_MOMENT and dt <= FLIGHT_WINDOW and SpellSchool(c.name) == school then
+        if not c.landed and dt > SAME_MOMENT and dt <= FLIGHT_WINDOW and SpellSchool(c.name) == school
+            and not (c.plate and plate and c.plate ~= plate) then
             c.landed = true
             return
         end
@@ -3390,10 +3465,14 @@ end
 function FFT.SchoolFromLine(p, m, lonely)
     local school = (not p.hit.miss) and p.hit.school or nil
     if not (lonely and school and clog.byEvent and m.kind == "damage" and not m.periodic) then return end
+    -- (1.31.69) nor a damage shield's hit: it comes as a mob strikes you. Thorns had taught that
+    -- Demoralizing Roar hits as nature (the author's 2026-12-12 log, 1710820.775)
+    if m.shield then return end
     if math.abs(m.t - p.now) > SAME_FRAME then return end
     for _, sw in ipairs(swings) do
         local dt = p.now - sw.t
-        if not sw.ranged and dt >= -SAME_FRAME and dt <= PROC_MAX then return end
+        if not sw.ranged and dt >= -SAME_FRAME and dt <= PROC_MAX
+            and not (dt <= SAME_FRAME and SWING_QUICK.ByCast(sw)) then return end
     end
     if not FFT.NoMinionNow(p.now) then return end
     local inFrame, flying, nFrame, nFlying = nil, nil, 0, 0
@@ -3434,8 +3513,8 @@ function FFT.UnlearnedFlight(p)
     local line, lines = nil, 0
     for _, m in ipairs(clogMsgs) do
         local before = p.now - m.t
-        if not m.used and m.kind == "damage" and not m.periodic and before > SAME_FRAME and before <= CLOG_LOOKBACK
-            and m.t >= cast.t - SAME_FRAME then
+        if not m.used and m.kind == "damage" and not m.periodic and not m.shield and before > SAME_FRAME
+            and before <= CLOG_LOOKBACK and m.t >= cast.t - SAME_FRAME then
             lines, line = lines + 1, m
         end
     end
@@ -3511,6 +3590,9 @@ function FFT.SchoolPossible(p, school, m)
         if type(s) == "number" then known = bit.bor(known, s) end
     end
     if bit.band(school, known) ~= 0 then return true end
+    -- (1.31.70) a buff on you that strikes by itself: Lightning Shield, cast before you logged in
+    if FFT.BuffStrikes(school) then return true end
+    if (FFT.ClassProc(p, m) or 0) > 0 then return true end -- (1.31.71) a poison, a seal (Classes.lua)
     -- a tick's line, with a spell of yours on that mob whose school isn't learned (one that only
     -- ticks never teaches it: its ticks count as long as it was cast there in the last 40 s)
     if m and m.periodic then
@@ -3584,8 +3666,18 @@ end
 -- shield's own line, or a pet's or totem's
 -- attack that is physical or not learned (a pet out counts: its swings are lines too).
 -- Needs event colors.
+-- (1.31.71) Also a cast of yours at no mob that hits as physical in its moment: the game calls Thunder
+-- Clap and Whirlwind, like Fire Nova, not harmful, and 13 of 161 Thunder Claps of a warrior in the
+-- author's 2026-11-11 18:29 file would have been shown. And what your class deals with no cast at all
+-- (Classes.lua: Deep Wound, Blade Flurry).
 function FFT.PhysicalPossible(p, m)
     if not clog.byEvent or m.shield then return true end
+    if not m.periodic then
+        for _, u in ipairs(FFT.untargeted) do
+            if math.abs(p.now - u.t) <= FFT.MOMENT_SPELL and (FFT.MomentSchool(u.name) == 1 or FFT.MomentFact(u.name) == 1) then return true end
+        end
+    end
+    if (FFT.ClassProc(p, m) or 0) > 0 then return true end
     if m.periodic then
         local any = false
         for _, d in pairs(dots[p.plate] or {}) do
@@ -3627,6 +3719,31 @@ function FFT.PhysicalPossible(p, m)
     return ok and Plain(pet) == true
 end
 
+-- (1.31.71) How long ago your last swing or cast at this hit's mob was, and at any (nil: over 1 s): what a
+-- weapon's proc goes by (Classes.lua)
+function FFT.StruckAgo(p)
+    local here, any
+    for _, list in ipairs({swings, ownCasts}) do
+        for _, x in ipairs(list) do
+            local dt = p.now - x.t
+            if not x.ranged and dt >= -SAME_FRAME and dt <= 1 then
+                if not any or dt < any then any = dt end
+                if x.plate == p.plate and (not here or dt < here) then here = dt end
+            end
+        end
+    end
+    return here, any
+end
+
+-- your cast of that spell at another mob, up to that long ago
+function FFT.CastAtAnother(name, p, seconds)
+    for _, c in ipairs(ownCasts) do
+        local dt = p.now - c.t
+        if name and c.name == name and c.plate ~= p.plate and dt >= -SAME_FRAME and dt <= seconds + SAME_FRAME then return true end
+    end
+    return false
+end
+
 -- A proc's lines come just after your swing or cast, and of the physical hits in their frame at
 -- most one is yours: Windfury Totem's own (SWING_QUICK.TotemHit); the enchant's attacks land 0.21
 -- and 0.47 s later. Within a frame your hit is the very next event after your damage line: 290 of
@@ -3663,6 +3780,7 @@ end
 -- GetTotemInfo is secret under combat restrictions (TotemDocumentation.lua,
 -- SecretWhenTotemSlotSecret).
 FFT.untargeted = {}       -- your casts that aren't attacks, of the last PLACED_WATCH s: {t, spell, name}
+FFT.BEAT_APART = 0.06      -- ticks of two spells: the nearer beat by this much has it
 FFT.MOMENT_SPELL = 0.02   -- a hit this near its cast is in its moment
 FFT.PLACED_EARLY = -0.06  -- a pulse this early on its step still on it
 FFT.PLACED_LATE = 0.12    -- and this late
@@ -3704,9 +3822,14 @@ end
 
 -- the school a cast's hits come with in its moment; false: it brings none; nil: not known yet
 function FFT.MomentSchool(name)
+    if FFT.MomentFact(name) == false then return false end -- (1.31.71) Consecration's are pulses
     local s = db.momentStats and db.momentStats[name]
-    if not s or s.casts < 5 then return nil end
-    if s.hits <= 0.25 * s.casts then return false end
+    if not s or s.casts < 5 then return FFT.MomentFact(name) end -- (1.31.70) Spells.lua
+    -- (1.31.71) a listed one whose hits were all dropped (Thunder Clap, before) isn't one that brings none
+    if s.hits <= 0.25 * s.casts then
+        if FFT.MomentFact(name) then return nil end
+        return false
+    end
     if s.hits < 0.75 * s.casts then return nil end
     for school, k in pairs(s.schools) do
         if k >= 0.75 * s.hits then return school end
@@ -3747,7 +3870,7 @@ function FFT.PlacedCandidates(now, school, Add)
     for name, c in pairs(FFT.NewestPlaced()) do
         local b = db.placedBeats and db.placedBeats[name]
         local off = now - c.t
-        if b and b.school == school and off > 0 and off <= FFT.PLACED_WATCH and FFT.OnBeat(off, b.period) then
+        if b and (school == nil or b.school == school) and off > 0 and off <= FFT.PLACED_WATCH and FFT.OnBeat(off, b.period) then
             Add(c.spell, c.name)
         end
     end
@@ -3834,18 +3957,26 @@ function FFT.IconFor(p, m)
     local function Add(s, nm)
         why[#why + 1] = s == nil and ((nm or src) .. " ?") or (nm or tostring(s))
         if s == nil then n = n + 2; return end -- something of yours, spell unknown
-        if not seen[s] then seen[s] = true; n = n + 1; spell, name = s, nm end
+        -- (1.31.71) by name too: Arcane Missiles' channel and its missiles are two spells of one name
+        if seen[s] or (nm and seen[nm]) then return end
+        seen[s], seen[nm or s] = true, true
+        n, spell, name = n + 1, s, nm
     end
     -- a spell whose school isn't learned can be the hit but isn't named by it: the weapon proc
     -- "Bigger Rock to the Face" only ticks, never learns one, and alone took Magma Totem's numbers'
     -- icon (replays of the 2026-11 dungeon logs against the game's files)
     -- (1.31.68) a miss in the frame of a cast with a cast bar isn't that cast's (FFT.HadCastBar)
+    -- (1.31.70) a tick's line is a spell's ticking, not a cast landing nor a totem's attack
+    local tick = m and m.periodic
     for _, c in ipairs(ownCasts) do
         local dt = now - c.t
         local known = SpellSchool(c.name)
-        if c.plate == plate and not (school and known and known ~= school)
+        -- (1.31.70) a spell that never does damage has no number, only a miss: Demoralizing Roar kept
+        -- Moonfire's ticks without an icon (the author's 2026-12-12 log, 1710782.739)
+        local none = not hit.miss and FFT.NoDamage(c.name)
+        if c.plate == plate and not none and not (school and known and known ~= school)
             and not (hit.miss and math.abs(dt) <= SAME_FRAME and FFT.HadCastBar(c.name))
-            and (math.abs(dt) <= SAME_FRAME or (dt > SAME_FRAME and dt <= FLIGHT_WINDOW and not c.landed)) then
+            and not tick and (math.abs(dt) <= SAME_FRAME or (dt > SAME_FRAME and dt <= FLIGHT_WINDOW and not c.landed)) then
             if school and not known then Add(nil, c.name) else Add(c.spell, c.name) end
         end
     end
@@ -3853,29 +3984,61 @@ function FFT.IconFor(p, m)
     for _, c in ipairs(minionCasts) do
         local dt = now - c.t
         local ms = MinionSchool(c.id)
-        if dt >= -SAME_FRAME and dt <= 1.5 and not (school and ms and ms ~= school) then
+        if dt >= -SAME_FRAME and dt <= 1.5 and not (tick and c.unit ~= "pet") and not (school and ms and ms ~= school) then
             if school and not ms then Add(nil) else Add(c.id) end
+            -- (1.31.70) your Multi-Shot strikes other mobs than the one it was cast at
+            for _, o in ipairs(ownCasts) do
+                local od = now - o.t
+                if school and o.plate ~= plate and SpellSchool(o.name) == school and od >= -SAME_FRAME and od <= 1.5 then
+                    Add(o.spell, o.name)
+                end
+            end
         end
     end
     src = "a cast line with no cast of yours"
-    if school and IsMinionSchool(school) and MinionCastLine(now) then Add(nil) end
+    local cm = school and not tick and IsMinionSchool(school) and MinionCastLine(now)
+    if cm then
+        -- (1.31.70) not the line of an attack counted above: the Searing Totem's own line kept its
+        -- attacks without an icon (the author's 2026-11-10 19:58 log, 57 times)
+        local counted = false
+        for _, c in ipairs(minionCasts) do if math.abs(c.t - cm.t) <= SAME_FRAME then counted = true end end
+        if not counted then
+            local id = school == 4 and FFT.UnseenSearing(now)
+            if id then Add(id) else Add(nil) end
+        end
+    end
     -- (1.31.64) not a hit a direct damage line took: a Magma Totem pulse 0.28 s after a Flame Shock
     -- tick took Flame Shock's icon (the author's 2026-12-09 14:11 log)
     if school and not (m and m.kind == "damage" and not m.periodic) then
+        local beats = {}
         for _, d in pairs(dots[plate] or {}) do
             local info = DotInfo(d.name)
             local age = now - d.t0
             if info and info.school == school and age <= DOT_WATCH then
                 local k = math.floor(age / info.period + 0.5)
-                if k >= 1 and k <= info.ticks and math.abs(age - k * info.period) <= DOT_TOLERANCE then Add(d.spell, d.name) end
+                -- (1.31.71) one whose ticks count from its landing is late by its flight
+                if info.late and k * info.period > age then k = k - 1 end
+                local off = age - k * info.period
+                if info.late and off <= info.late then off = 0 end
+                if k >= 1 and k <= info.ticks and math.abs(off) <= DOT_TOLERANCE then
+                    beats[#beats + 1] = {off = math.abs(off), spell = d.spell, name = d.name}
+                end
             end
+        end
+        -- (1.31.71) the nearest beat has it (a warlock's four curses on one mob: 9 of 10 ticks came within
+        -- 0.1 s of their own); two as near: both could be it, so no icon
+        table.sort(beats, function(a, b) return a.off < b.off end)
+        for i, b in ipairs(beats) do
+            if i == 1 or b.off - beats[1].off < FFT.BEAT_APART then Add(b.spell, b.name) end
         end
     end
     -- (1.31.66) your channel running (FFT.OnChannel)
     local ch, chUnknown = FFT.channel, false
     if ch and school and now > ch.t + SAME_FRAME and (not ch.stop or now <= ch.stop + FFT.CHANNEL_AFTER) then
         local known = SpellSchool(ch.name)
-        if known == nil then chUnknown = true elseif known == school then Add(ch.spell, ch.name) end
+        -- (1.31.71) one whose ticks on this mob keep a known beat was looked at with the other ticks
+        local beat = DotInfo(ch.name) and dots[plate] and dots[plate][ch.name] and tick
+        if known == nil then chUnknown = true elseif known == school and not beat then Add(ch.spell, ch.name) end
     end
     -- (1.31.64) your casts at no mob in the hit's moment (Fire Nova); a totem's pulse on its beat
     src = "a cast at no mob"
@@ -3891,12 +4054,32 @@ function FFT.IconFor(p, m)
         end
     end
     if school and not FFT.AfterSwing(p) then
-        if n == 0 then FFT.LearnPlaced(now, school) end
+        -- (1.31.71) not from your class's own: Deep Wound's every 3 s became Whirlwind's beat
+        if n == 0 and (FFT.ClassProc(p, m) or 0) == 0 then FFT.LearnPlaced(now, school) end
         FFT.PlacedCandidates(now, school, Add)
+    end
+    if hit.miss and n == 0 and not tick then -- (1.31.71) a pulse's miss, or your channel's (Blizzard, "Immune")
+        FFT.PlacedCandidates(now, nil, Add)
+        if n == 0 and ch and now > ch.t + SAME_FRAME and not ch.stop then Add(ch.spell, ch.name) end
     end
     if chUnknown then
         if n == 0 then FFT.VoteSchool(ch, school, "a hit during its channel") end
         src = "your channel"; Add(nil, ch.name)
+    end
+    -- (1.31.70) nothing else of yours: the buff on you that strikes by itself (Lightning Shield)
+    if n == 0 and school and not tick and m and m.kind == "damage" then
+        local id = FFT.BuffStrikes(school)
+        if id then Add(id) end
+    end
+    -- (1.31.71) nor a cast: the one thing your class deals without any that it can be (Classes.lua)
+    if n == 0 and school and m then
+        local could, id = FFT.ClassProc(p, m)
+        if id then Add(id) end
+        if could and not tick then FFT.NoteProc(p) end
+    end
+    if n == 0 and school and m then
+        local c = FFT.TrapFor(now, school)
+        if c then Add(c.spell, c.name) end
     end
     if n > 1 and logging then Log("  no icon: %s", table.concat(why, ", ")) end
     if n == 1 then FFT.SetIcon(hit, spell, name) end
@@ -3930,7 +4113,123 @@ function FFT.TotemIcon(p)
     FFT.SetIcon(p.hit, FFT.WF_TOTEM)
 end
 
+-- (1.31.69) An attack that takes your next swing's place (Maul, Raptor Strike). All in one frame: its
+-- cast, an empty physical report on the mob (no line for it), PLAYER_SWING with no swing line, its
+-- damage line, its hit; one that misses has no empty report (the author's 2026-12-12 log, the
+-- game's file beside it: 39 of 39 Mauls that landed, one event each; crit and block only on the
+-- second report; a hunter's Raptor Strikes in two 2026-12-08 logs). Ordinary swings had their line
+-- in their frame 5,458 of 5,512 times. So such a swing has no hit of its own to come: left open it
+-- took a stranger's Whirlwind 0.99 s later (1711110.536). The empty report never takes a line, and
+-- the hit teaches the attack's school (FFT.SchoolFromLine), which the swing and the second report in
+-- its frame had kept it from: no icon. Noted as PLAYER_SWING comes (the order tells them apart: a
+-- Stormstrike in a swing's frame comes after it, or its hit right after its own line), settled once
+-- the frame is over. A name seen so twice (db.swingSpells) is known by its cast alone: its misses.
+function SWING_QUICK.NoteCastIn(sw)
+    local c = ownCasts[#ownCasts]
+    if not c or c.plate == nil or c.plate ~= sw.plate or math.abs(c.t - sw.t) > SAME_FRAME then return end
+    sw.castIn = c
+    local p = clogPending[#clogPending]
+    if p and p.plate == sw.plate and math.abs(p.now - sw.t) <= SAME_FRAME and p.hit.school == 1
+        and not p.hit.miss and not p.hit.afterLine then
+        p.emptyOf, sw.empty = sw, true
+    end
+end
+SWING_QUICK.ByCast = function(sw)
+    if sw.byCast ~= nil then return sw.byCast end
+    if not sw.castIn then return false end
+    if not clog.byEvent or GetTime() - sw.t <= SAME_FRAME then return false end -- its frame isn't over
+    local name, after = sw.castIn.name, false
+    sw.byCast = false
+    for _, m in ipairs(clogMsgs) do
+        if math.abs(m.t - sw.t) <= SAME_FRAME then
+            if m.kind == "swing" or m.kind == "swingMiss" then return false end
+            if m.kind == "damage" and not m.periodic and not m.shield then after = true end
+        end
+    end
+    local known = db.swingSpells and (db.swingSpells[name] or 0) or 0
+    if not (sw.empty and after) and known < 2 then return false end
+    if sw.empty and after and known < 2 then
+        db.swingSpells = db.swingSpells or {}
+        db.swingSpells[name] = known + 1
+    end
+    sw.byCast, sw.used = true, true
+    Log("  your %s took that swing's place", name)
+    return true
+end
+
+-- (1.31.70) Outside a group, a mob only you are hitting: every number on it is yours, so a hit no rule
+-- above could place still goes to what you have open there, at any delay. Bear Form swings 1.466 s
+-- after a Demoralizing Roar, a swing begun before shifting, a swing under two haste buffs: each was
+-- the mob's only hit with no owner while your swing's was still to come (the author's 2026-12-12
+-- log and 11 other solo logs: 19 of the 30 swings still dropped). Only you: until a hit on it that nothing of
+-- yours explains, and then not for SHARED_SECONDS. Not with a pet out, nor without event colors.
+FFT.sharedAt = setmetatable({}, {__mode = "k"}) -- plate -> when a hit on it was someone else's
+FFT.SHARED_SECONDS = 30
+function FFT.OnlyYours(plate, now)
+    if not clog.byEvent or IsInGroup() then return false end
+    local at = FFT.sharedAt[plate]
+    if at and now - at <= FFT.SHARED_SECONDS then return false end
+    local ok, pet = pcall(UnitExists, "pet")
+    return not (ok and Plain(pet) == true)
+end
+-- what of yours the hit must be, on a mob only you are hitting: why (for the log), or nil
+function FFT.Owed(p)
+    if not FFT.OnlyYours(p.plate, p.now) then return nil end
+    local hit = p.hit
+    -- its line a frame or a few after it
+    for _, m in ipairs(clogMsgs) do
+        local d = m.t - p.now
+        if not m.used and not m.shield and d > 0 and d <= CLOG_WINDOW and KindFits(m.kind, hit)
+            and m.kind == (hit.miss and "miss" or "damage") then
+            FFT.IconFor(p, m)
+            m.used = true
+            return ("your Combat Log line, %+.3fs, only you on this mob"):format(d)
+        end
+    end
+    if hit.school ~= 1 and not hit.miss then return nil end
+    -- a damage line of yours not used yet (an attack of Windfury's comes after its line), and your
+    -- killing blows
+    local line, kills
+    for _, m in ipairs(clogMsgs) do
+        local d = p.now - m.t
+        if not hit.miss and not line and not m.used and m.kind == "damage" and not m.periodic and not m.shield
+            and d > SAME_FRAME and d <= 0.6 then line = m end
+        if m.kind == "kill" then kills = kills or {}; kills[#kills + 1] = m.t end
+    end
+    -- your oldest swing at it whose hit hasn't come. Not while its Windfury's hits come (it lands
+    -- 0.89 s or more after the proc). One that killed (your kill line in its frame) lands within
+    -- 0.8 s: the later numbers on those mobs were others' (2026-11-22 log, 100240.446; 2026-11-14,
+    -- 16537.837), while one killed by what came after the swing still shows the swing's
+    local function Killed(sw)
+        for _, t in ipairs(kills or {}) do if math.abs(t - sw.t) <= SAME_FRAME then return true end end
+    end
+    for _, sw in ipairs(swings) do
+        local d = p.now - sw.t
+        if sw.plate == p.plate and not sw.used and not sw.cands and not sw.ranged and d >= 0.15 and d <= 2
+            and not SWING_QUICK.ByCast(sw) and SWING_QUICK.Missed(sw) == (hit.miss == true)
+            and not (line and d < SWING_AFTER_PROC.expected - SWING_AFTER_PROC.before and SwingProc(sw, p.now))
+            and not (d > 0.8 and Killed(sw)) then
+            sw.used, sw.owed = true, true
+            FFT.Recolor(hit, true)
+            FFT.SwingIcon(hit, sw)
+            return ("your swing, %.2fs after it, only you on this mob"):format(d)
+        end
+    end
+    if line then
+        for _, c in ipairs(ownCasts) do -- a spell of yours on its way: the line may be its own
+            local d = line.t - c.t
+            if not c.landed and c.sent ~= false and d >= -SAME_FRAME and d <= FLIGHT_WINDOW and SpellSchool(c.name) ~= 1
+                and not (FFT.NoDamage(c.name)) then return nil end
+        end
+        line.used = true
+        return ("your Combat Log line %.2fs before, only you on this mob"):format(p.now - line.t)
+    end
+end
+
 local function ClogDecide(p)
+    if p.emptyOf and SWING_QUICK.ByCast(p.emptyOf) then
+        return Log("  drop %s (the empty report before your %s's hit)%s", S(p.hit.text), p.emptyOf.castIn.name, FFT.Which(p.hit))
+    end
     local lonely = p.alone and LinesInMoment(p.now, p.hit, p.plate) == 1
     local m, air = ClogFind(p.now, p.hit, p.plate)
     -- Your hit with your direct damage line in its frame is the event right after it (see
@@ -3988,7 +4287,7 @@ local function ClogDecide(p)
             -- 20:38 druid log, Thorns' number with its line in the frame of Wrath's (the mob's swing
             -- on him and Wrath landing within 0.001 s in the game's file) marked Wrath landed, and
             -- Wrath's number 0.065 s later was dropped: 6 times in two fights
-            if not m.shield then MarkLanded(school, p.now, minionsOwn, p.hit.miss) end
+            if not m.shield then MarkLanded(school, p.now, minionsOwn, p.hit.miss, p.plate) end
             LearnFromLine(p.plate, p.hit, p.now, m) -- (1.21.0) facts for the fallback
         end
         if totem then -- Windfury's: the physical color (1.31.19)
@@ -4048,6 +4347,9 @@ local function ClogDecide(p)
         return ShowClogHit(p, ("your %s, its number %.2fs after your killing blow"):format(
             ksw.extraOf and "extra swing (Windfury Totem)" or "swing", kd))
     end
+    local owed = FFT.Owed(p)
+    if owed then return ShowClogHit(p, owed) end
+    if not IsInGroup() then FFT.sharedAt[p.plate] = p.now end
     if logging then Log("  drop %s (no Combat Log line of yours with it)%s", S(p.hit.text), FFT.Which(p.hit)) end
 end
 
@@ -4062,6 +4364,11 @@ end
 local function ClogResolveFrame()
     local list = clogPending
     clogPending = {}
+    -- (1.31.69) a Maul's empty report first: it is no rival for a line, nor company for the real hit
+    for i = #list, 1, -1 do
+        if list[i].emptyOf and SWING_QUICK.ByCast(list[i].emptyOf) then ClogDecide(table.remove(list, i)) end
+    end
+    if #list == 0 then return end
     -- (1.31.3) a hit alone in its batch has no one to be ordered against: its score (two more
     -- passes over your lines and casts) only ever sorted it. In a party most batches hold one hit.
     if #list == 1 then
@@ -4117,7 +4424,18 @@ local function ResolveSwing(sw)
         -- hit): 2026-11-10 18:53 log, swing 30549.242, a Searing Totem's Miss with its miss line at
         -- +0.373 (a learned 0.366 delay) and the swing's Parry at +0.464; as close, both were dropped
         local own = SWING_QUICK.OwnLine and SWING_QUICK.OwnLine(cand.hit, cand.now)
+        -- (1.31.69) nor, outside its windows, a hit with any damage line of yours in its frame
+        own = own or cand.stretch and SWING_QUICK.DamageLineIn(cand.now)
         if (cand.late == true) == anyLate and not own then group[#group + 1] = cand end
+    end
+    -- (1.31.69) a hit outside the swing's windows is its only with no other hit that could be
+    local inside, outside = {}, 0
+    for _, cand in ipairs(group) do
+        if cand.stretch then outside = outside + 1 else inside[#inside + 1] = cand end
+    end
+    if #inside > 0 or outside > 1 then
+        if #inside == 0 then Log("  %d hits after your swing, none at a delay known for it: can't tell which", outside) end
+        group = inside
     end
     -- (1.29.0) how far from where this swing's hit may land: the expected moment, or one of the
     -- weapon's learned delays (SWING_QUICK.Anims; with a cast, the long one's late moment)
@@ -4190,11 +4508,12 @@ local function ResolveSwing(sw)
     end
 end
 
-local function AddSwingCandidate(sw, plate, hit, now, d, late)
+-- stretch (1.31.69): outside the swing's windows, its delay still being learned (SWING_QUICK.Stretch)
+local function AddSwingCandidate(sw, plate, hit, now, d, late, stretch)
     sw.cands = sw.cands or {}
     local ax, ay = PlateAnchor(plate)
     sw.cands[#sw.cands + 1] = {plate = plate, hit = hit, now = now, d = d, late = late,
-        st = plates[plate], ax = ax, ay = ay}
+        stretch = stretch, st = plates[plate], ax = ax, ay = ay}
     if not sw.scheduled then
         sw.scheduled = true
         -- with a cast before its hit, decided when the late window closes (its number shows then)
@@ -4208,6 +4527,7 @@ local function AddSwingCandidate(sw, plate, hit, now, d, late)
         elseif not (sw.waitLate or late) and sw.centers and IsInGroup() then
             closes = math.max(closes, sw.centers[#sw.centers] + SWING_QUICK.ANIM_TOL)
         end
+        if stretch then closes = math.max(closes, SWING_QUICK.STRETCH.to) end -- no other hit by then
         C_Timer.After(math.max(0, sw.t + closes + FrameSlack() + 0.02 - GetTime()), function() ResolveSwing(sw) end)
     end
 end
@@ -4527,12 +4847,12 @@ end
 SWING_QUICK.OwnLine = OwnMissLineNow -- for ResolveSwing, defined above it
 
 -- (1.29.0) A physical hit no swing took teaches its swing's delay (SWING_QUICK.AddAnim) when it can
--- only be that swing's: outside a group, on the swing's mob 0.15-0.80 s after it, the swing's own
+-- only be that swing's: on the swing's mob 0.15-0.80 s after it, the swing's own
 -- line saying hit or miss as this one is, no cast of yours from 0.6 s before the swing (a
 -- Stormstrike's Windfury) until now, no proc of the swing, and no other hit for it. Not shown: it
 -- only teaches (precision over recall), so a new weapon's first few such swings are dropped.
 SWING_QUICK.Sight = function(plate, hit, now)
-    if IsInGroup() or not clog.byEvent then return end
+    if not clog.byEvent then return end
     for _, sw in ipairs(swings) do
         local d = now - sw.t
         if sw.plate == plate and sw.speed and not sw.used and d >= 0.15 and d <= 0.80 then
@@ -4549,11 +4869,39 @@ SWING_QUICK.Sight = function(plate, hit, now)
             end
             sw.sight = d
             C_Timer.After(0.85 - d, function()
-                if sw.sight and not sw.used then SWING_QUICK.AddAnim(sw.speed, sw.sight, "a swing's only hit") end
+                if sw.sight and (not sw.used or sw.owed) then SWING_QUICK.AddAnim(sw.speed, sw.sight, "a swing's only hit") end
             end)
             return
         end
     end
+end
+
+-- (1.31.69) While a swing time's delays are still being learned, a hit outside the swing's windows is
+-- shown too, outside a group, when only the swing can have made it: 0.25-0.80 s after it, the
+-- swing's own line saying hit or miss as this one is, no cast, proc, extra swing or second swing of
+-- yours around and no pet out, and by 0.80 s no other hit that could be the swing's (ResolveSwing).
+-- It only taught before (Sight), so each new weapon cost its first swings. Up to 10 swings seen at
+-- that swing time: then its delays are known. Replayed as a new player, nothing learned, over the
+-- author's 13 solo logs with the game's file: more of his swings shown, no stranger's hit more.
+SWING_QUICK.STRETCH = {from = 0.25, to = 0.80, seen = 10}
+function SWING_QUICK.Stretch(sw, now, d, hit)
+    local W = SWING_QUICK.STRETCH
+    if not hit or not sw.speed or sw.hand ~= 0 or sw.extra or sw.extraOf or d < W.from or d > W.to then return false end
+    if not clog.byEvent or IsInGroup() or SWING_QUICK.Seen(sw.speed) >= W.seen then return false end
+    if FFT.OnlyYours(sw.plate, now) then return false end -- (1.31.70) shown at once (FFT.Owed)
+    for _, x in ipairs(swings) do
+        if x ~= sw and x.plate == sw.plate and not x.used and now - x.t <= W.to then return false end
+    end
+    if SWING_QUICK.Missed(sw) ~= (hit.miss == true) or SwingProc(sw, now)
+        or CastWithSwing(sw, now, d + SWING_CAST_FRAME, -0.6) then return false end
+    local ok, pet = pcall(UnitExists, "pet")
+    return not (ok and Plain(pet) == true)
+end
+function SWING_QUICK.DamageLineIn(t)
+    for _, m in ipairs(clogMsgs) do
+        if math.abs(m.t - t) <= SAME_FRAME and m.kind == "damage" and not m.shield then return true end
+    end
+    return false
 end
 
 -- Combat Log mode: a physical hit (or miss) may be your swing's; everything else needs one of
@@ -4594,8 +4942,8 @@ local function ClogHit(plate, hit, now)
             from == "swing" and (", %.2fs after your %s"):format(now - of.t, of.name or "swing") or ""))
     end
     if hit.school == 1 and not OwnMissLineNow(hit, now) then
-        local sw, d, late = SwingFor(now, plate, true, hit.miss == true, hit)
-        if sw then return AddSwingCandidate(sw, plate, hit, now, d, late) end
+        local sw, d, late, stretch = SwingFor(now, plate, true, hit.miss == true, hit)
+        if sw then return AddSwingCandidate(sw, plate, hit, now, d, late, stretch) end
         SWING_QUICK.Sight(plate, hit, now)
     end
     ClogMatch(plate, hit, now)
@@ -5056,6 +5404,9 @@ events:SetScript("OnEvent", function(_, event, ...)
         if plate then
             DetachPlate(plate)
             plates[plate] = nil
+            -- (1.31.70) its next mob starts anew; your swings keep it for their own (FFT.Adopt)
+            for _, sw in ipairs(swings) do if sw.plate == plate then sw.sharedAt = FFT.sharedAt[plate] end end
+            FFT.sharedAt[plate] = nil
             FFT:ForgetPlateDots(plate)
         end
     elseif event == "ADDON_LOADED" then
@@ -5226,10 +5577,13 @@ SlashCmdList.FOREVERFLOATINGTEXT = function(msg)
         FFT:ClearLog()
     elseif msg == "heals" then
         FFT:HealStatus()
+    elseif msg == "spells" then -- (1.31.71)
+        FFT:SpellStatus()
     elseif msg == "forget" then
         FFT:ForgetHots()
-        db.swingAnims, db.swingAnimsBy = nil, nil -- (1.29.0) the swing delays learned per weapon
-        Print("forgot the swing delays learned per weapon")
+        db.swingAnims, db.swingAnimsBy, db.formAnims = nil, nil, nil -- (1.29.0) the swing delays learned per weapon
+        db.swingSpells = nil -- (1.31.69) the attacks known to take a swing's place
+        Print("forgot the swing delays learned per weapon and form")
     elseif msg == "copy" then
         FFT:CopyLog()
     elseif msg == "clog" then
@@ -5242,7 +5596,7 @@ SlashCmdList.FOREVERFLOATINGTEXT = function(msg)
         FFT:Listen()
         Print(db.enabled and "on" or "off")
     elseif msg == "help" then
-        Print("/fft (options), /fft test, /fft status, /fft clog, /fft debug, /fft copy, /fft cvars, /fft reset, /fft heals, /fft forget, /fft names, /fft move, /fft lock, /fft hide <buff>, /fft unhide <buff>, /fft clearlog, /fft on, /fft off")
+        Print("/fft (options), /fft test, /fft status, /fft clog, /fft debug, /fft copy, /fft cvars, /fft reset, /fft heals, /fft spells, /fft forget, /fft names, /fft move, /fft lock, /fft hide <buff>, /fft unhide <buff>, /fft clearlog, /fft on, /fft off")
     elseif ns.OpenOptions then
         ns.OpenOptions()
     end

@@ -13,9 +13,10 @@ as yours.
 - The spell's icon before a number when only one thing of yours can have made it: your swings,
   shots, a spell in its cast's moment or on its way, your damage-over-time ticks, Windfury,
   your totem's pulses on their beat (Magma Totem), Fire Nova, your channel's hits while it runs
-  (Volley)
+  (Volley), Lightning Shield, and what your class deals without a cast (a rogue's poisons and Blade
+  Flurry, a paladin's seals, Deep Wound, Ignite)
 - Your heals, heal-over-time ticks included, with their spell's icon: a heal in its cast's moment,
-  a tick on its spell's beat (learned from your casts); icons can be turned off apart from damage's
+  a tick on its spell's beat (known for the common spells, learned from your casts for others); icons can be turned off apart from damage's
 - Damage and heals you take, with who healed you on direct heals; damage your pet takes
 - Mana, rage and energy you gain (Mana Spring Totem, potions)
 - Alerts: Windfury, your dispels, cooldowns ready, your target's emotes, entering and leaving combat
@@ -62,7 +63,8 @@ the addon. Only the Combat Log stays on the addon's filter: pick another on its 
 | `/fft status` | The version, and what the addon is using right now |
 | `/fft clog` | Combat Log state; turns its messages back on |
 | `/fft heals` | Learned heal-over-time and damage-over-time rhythms |
-| `/fft forget` | Forget everything learned: heal and damage rhythms, spell schools, each weapon's swing delays |
+| `/fft spells` | The attacks in your spellbook the addon doesn't know yet |
+| `/fft forget` | Forget everything learned: heal and damage rhythms, spell schools, each weapon's and druid form's swing delays |
 | `/fft cvars` | Blizzard's combat text settings and their defaults |
 | `/fft reset` | Put Blizzard's combat text settings back to their defaults |
 | `/fft debug` | Start or stop recording a debug log |

@@ -46,6 +46,7 @@ end
 -- (1.30.5) the class the recording was made on (the logs don't say): REPLAY_CLASS, else a shaman's
 -- (all but the 2026-11-10 21:15 hunter's); some rules are for one class (SWING_QUICK.MarkExtra)
 function UnitClass() local c = REPLAY_CLASS or "SHAMAN"; return c, c, 0 end
+function UnitRace() return env.REPLAY_RACE, env.REPLAY_RACE end
 if REPLAY_FPS then
     SIM.FRAME = 1 / REPLAY_FPS
     function GetFramerate() return REPLAY_FPS end
@@ -56,8 +57,13 @@ function GetShapeshiftFormID() return form end
 -- the player's own settings, saved with the log (misses on or off change what lines are used up)
 ForeverFloatingTextDB = env.ForeverFloatingTextDB or env.OwnCombatTextDB or {}
 local ns = {}
-for _, n in ipairs({"Core_lua", "Filter_lua", "GameSettings_lua", "Spots_lua", "Heals_lua", "Incoming_lua", "Alerts_lua", "Procs_lua"}) do
+for _, n in ipairs({"Core_lua", "Spells_lua", "Classes_lua", "Filter_lua", "GameSettings_lua", "Spots_lua", "Heals_lua", "Incoming_lua", "Alerts_lua", "Procs_lua"}) do
     assert(load(_G["SRC_" .. n], "@" .. n))("ForeverFloatingText", ns)
+end
+-- (1.31.70) REPLAY_AURAS (optional): the ids of your buffs all through, e.g. {[1075] = true}
+do
+    C_UnitAuras = C_UnitAuras or {}
+    C_UnitAuras.GetPlayerAuraBySpellID = function(id) return env.REPLAY_AURAS and env.REPLAY_AURAS[id] and {spellId = id} or nil end
 end
 -- (1.31.63) your dispels' notices too, with the heal recordings (their cures)
 if REPLAY_UNITS and SRC_Notices_lua then assert(load(SRC_Notices_lua, "@Notices.lua"))("ForeverFloatingText", ns) end
@@ -76,6 +82,17 @@ end
 local ids, nextId = {}, 900000
 -- (1.31.63) Chain Heal is known by the name of its rank 1, 1064 (Heals.lua); the recording says "chain"
 SIM.spells[1064] = SIM.spells[1064] or {name = "Chain Heal", helpful = true}
+SIM.spells[5176] = SIM.spells[5176] or {name = "Wrath", harmful = true} -- asked by name at login (CleanLearned)
+-- (1.31.70) the spells Spells.lua asks for by id: their names are in its comments
+SIM.spells[3599] = SIM.spells[3599] or {name = "Searing Totem"}
+-- (1.31.71) and Classes.lua's that aren't among them
+for id, name in pairs({[10608] = "Windfury Totem", [9784] = "Iron Shield Spike", [9782] = "Mithril Shield Spike",
+    [16624] = "Thorium Shield Spike", [20240] = "Retaliation", [1260198] = "Touch of the Grave"}) do
+    SIM.spells[id] = SIM.spells[id] or {name = name}
+end
+for id, name in (SRC_Spells_lua or ""):gmatch("\n    %[(%d+)%] = [^\n]-, %-%- ([^\n]+)") do
+    SIM.spells[tonumber(id)] = SIM.spells[tonumber(id)] or {name = name}
+end
 local function SpellId(name, id, harmful, helpful)
     if id then
         SIM.spells[id] = SIM.spells[id] or {name = name, harmful = harmful, helpful = helpful}
@@ -116,6 +133,17 @@ local function Minion(unit, name)
     plateN = plateN + 1
     SIM.AddUnit(unit, {guid = "Creature-0-1-1-1-1-minion-" .. plateN, name = name, enemy = false, owned = true})
     SIM.Fire("NAME_PLATE_UNIT_ADDED", unit)
+end
+
+-- (1.31.70) a mob's nameplate goes ("nameplate5's nameplate goes: ..."), mostly as it dies: if it was
+-- your target it stays that with no plate, and the killing swing's number comes as "target WOUND".
+-- Those weren't replayed before: 7 of 53 swings in the author's 2026-12-12 12:19 log.
+local function PlateGoes(unit)
+    local u = SIM.units[unit]
+    if not (seenPlates[unit] and u and u.plate) then return end
+    SIM.Fire("NAME_PLATE_UNIT_REMOVED", unit)
+    seenPlates[unit], SIM.units[unit], u.plate = nil, nil, nil
+    if SIM.target == unit then SIM.units.gone, SIM.target = u, "gone" end
 end
 
 -- The game knows your spells at login; here a spell was only added when its cast replayed, so
@@ -191,7 +219,7 @@ for i = first + 1, last do
         local swType, speed = rest:match("^your swing %((%d), weapon ([%d.]+)s")
         if not swType then swType = rest:match("^your swing %((%d)%)"); speed = swType and "3.30" end
         if swType then
-            local f = rest:find("form 16") and 16 or nil
+            local f = tonumber(rest:match("form (%d+)"))
             -- (1.28.0) logs name the mob swung at ("at nameplate3"); older ones don't
             local atUnit = rest:match("at (nameplate%d+)%)")
             At(function()
@@ -222,6 +250,9 @@ for i = first + 1, last do
             end
             local helpName, helpTarget = rest:match("^cast (.-) on (.-) %(")
             if helpName then id, castName = SpellId(helpName, nil, false, true), helpName end
+            if helpName == "Lightning Shield" then -- (1.31.70) its buff, from the first cast on
+                At(function() env.REPLAY_AURAS = env.REPLAY_AURAS or {}; env.REPLAY_AURAS[10432] = true end)
+            end
             if helpName and REPLAY_UNITS and helpTarget ~= "false" and helpTarget ~= "nil" then sentTarget = helpTarget end
         end
         if id then
@@ -244,6 +275,19 @@ for i = first + 1, last do
                 origOf[k] = origOf[k] or {}
                 table.insert(origOf[k], ts)
                 SIM.Fire("UNIT_COMBAT", unit, action, flag, SIM.Secret(action == "WOUND" and 100 or 0), tonumber(school))
+            end)
+        end
+        local gone = rest:match("^(nameplate%d+)'s nameplate goes")
+        if gone then At(function() PlateGoes(gone) end) end
+        local tAction, tFlag, tSchool = rest:match("^target (%u+) ([%u_]*) ?<secret> school (%d+)$")
+        if tAction then
+            before.hits = before.hits + 1
+            At(function()
+                if SIM.target and SIM.target:find("^nameplate") then PlateGoes(SIM.target) end
+                local k = ("target %.3f"):format(GetTime())
+                origOf[k] = origOf[k] or {}
+                table.insert(origOf[k], ts)
+                SIM.Fire("UNIT_COMBAT", "target", tAction, tFlag, SIM.Secret(tAction == "WOUND" and 100 or 0), tonumber(tSchool))
             end)
         end
         -- (1.31.63) heals on your group (REPLAY_UNITS) and on nameplates: "party1 heal <secret> CRITICAL: yours ..."
@@ -295,7 +339,7 @@ end
 if REPLAY_DECISIONS then
     for _, l in ipairs(ForeverFloatingTextLog.lines) do
         -- (1.31.25) the tag ends with the hit's school and kind ("1 CRITICAL"): a sixth column
-        local dec, rest, key, kind = l:match("^%d+%.%d+   (%a+) (.-) %[(nameplate%d+ [%d.]+) ?([^%]]*)%]$")
+        local dec, rest, key, kind = l:match("^%d+%.%d+   (%a+) (.-) %[(%a+%d* [%d.]+) ?([^%]]*)%]$")
         local orig = key and origOf[key] and table.remove(origOf[key], 1)
         if orig then out[#out + 1] = ("DEC\t%s\t%s\t%s\t%s\t%s"):format(dec, key:match("^%S+"), orig, rest, kind) end
     end
