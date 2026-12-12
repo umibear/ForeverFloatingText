@@ -235,14 +235,18 @@ local MINIONS = {
 local SEARING_TOTEM, SEARING_ATTACK = 3599, 3606
 -- Traps of FACTS: their hits come when a mob walks in, and go on from there
 local TRAPS = {13812, 14298} -- Explosive Trap, Immolation Trap
--- Cast on mobs 10 times or more there and never a damage event: no number is theirs, only a miss
+-- Cast there and never a damage event: no number is theirs, only a miss. 10 casts or more each, but Fear, Hex of
+-- Weakness, Mind Soothe, Pick Pocket, Premeditation and Sap 4 to 8 (added with Purge, 67 casts, 1.32.0)
 local NO_DAMAGE = {
+    [8983] = true, -- Bash
+    [2094] = true, -- Blind
     [1161] = true, -- Challenging Shout
     [11578] = true, -- Charge
     [1833] = true, -- Cheap Shot
     [12809] = true, -- Concussion Blow
     [5116] = true, -- Concussive Shot
     [2139] = true, -- Counterspell
+    [18223] = true, -- Curse of Exhaustion
     [1311677] = true, -- Curse of the Elements
     [9898] = true, -- Demoralizing Roar
     [11556] = true, -- Demoralizing Shout
@@ -251,13 +255,24 @@ local NO_DAMAGE = {
     [1725] = true, -- Distract
     [11198] = true, -- Expose Armor
     [9907] = true, -- Faerie Fire
+    [6213] = true, -- Fear
+    [16979] = true, -- Feral Charge (Bear)
+    [414924] = true, -- Feral Charge (Cat)
     [6795] = true, -- Growl
     [10308] = true, -- Hammer of Justice
+    [19285] = true, -- Hex of Weakness
     [14325] = true, -- Hunter's Mark
     [5246] = true, -- Intimidating Shout
     [8643] = true, -- Kidney Shot
+    [10953] = true, -- Mind Soothe
+    [921] = true, -- Pick Pocket
+    [12323] = true, -- Piercing Howl
     [12826] = true, -- Polymorph
+    [14183] = true, -- Premeditation
+    [10890] = true, -- Psychic Scream
+    [8012] = true, -- Purge
     [20066] = true, -- Repentance
+    [11297] = true, -- Sap
     [11597] = true, -- Sunder Armor
     [355] = true, -- Taunt
     [20549] = true, -- War Stomp
@@ -455,6 +470,6 @@ function FFT:SpellStatus()
     ns.Print(("%d attack spells in your spellbook: %d known from the start, %d learned from your casts"):format(
         #names, listed, learned))
     if #unknown > 0 then
-        ns.Print(("not known yet: %s. Their icons come after you've cast them a few times"):format(table.concat(unknown, ", ")))
+        ns.Print(("not known yet: %s. If they do damage, their icons come after you've cast them a few times"):format(table.concat(unknown, ", ")))
     end
 end

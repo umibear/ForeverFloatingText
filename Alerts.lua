@@ -63,6 +63,7 @@ function FFT:OnAuraNotice(kind)
     local how = AURA_TEXT[kind]
     if not how then return end
     feedAuraAt[how.fades and "removed" or "added"] = GetTime()
+    if kind == "SPELL_AURA_START" and FFT.InsightGain then FFT.InsightGain() end -- (1.32.0) Procs.lua
     -- (1.31.6) a buff of yours ended: may be a proc used up (Procs.lua); (1.31.32) a debuff's end
     -- is told too, as one: an aura of yours going with it is no proc's
     if how.fades and self.NoteProcAuraRemoved then self.NoteProcAuraRemoved(kind == "SPELL_AURA_END_HARMFUL") end

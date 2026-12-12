@@ -314,6 +314,10 @@ function ns.CreateOptions(FFT)
         "\"Stormstrike!\" when Stormstrike's cooldown is reset (a shaman talent: when you dodge or parry), "
         .. "so you know you can use it again. Shown when the game reports it ready before its cooldown "
         .. "is over, and kept until you cast Stormstrike or leave combat (10 seconds at most).")
+    Checkbox("showInsight", "Show Insight procs",
+        "\"Insight!\" when your weapon's Insight enchant gives its buff, kept 4 seconds. In combat the game hides "
+        .. "your buffs' names, so it shows when a buff comes with a heal of yours (a shaman's shocks and totems too) "
+        .. "and can't be another one. A proc with a critical heal on yourself may be left out.", ApplyBlizzard)
     Checkbox("showGameProcs", "Show the game's proc notices",
         "Notices the game gives for a proc, such as \"Maelstrom Ready!\" at five stacks of Maelstrom Weapon. "
         .. "Kept until a spell of yours uses it up (30 seconds at most). The game keeps the name hidden from "

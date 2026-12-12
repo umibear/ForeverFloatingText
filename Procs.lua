@@ -918,3 +918,119 @@ function FFT:TestProcs()
     C_Timer.After(1.4, function() FFT:ProcShow("test", FFT.Color("colorReactive"), "Overpower!", nil, nil, 2) end)
     C_Timer.After(2.0, function() FFT:ProcShow("test2", FFT.Color("colorCrowdControl"), LOSS_OF_CONTROL_DISPLAY_STUN or "Stunned", nil, nil, 2) end)
 end
+
+------------------------------------------------------------------------
+-- (1.32.0) "Insight!": a weapon enchant's proc (buff 1299796, 10 s), still at the procs spot
+-- for INSIGHT_SHOWN seconds (the author, 2026-12-12: not for its whole 10 s, but a text that scrolled by was
+-- hard to notice while healing). Out of combat the buff is read. In a fight it is hidden like any other, and the game sends
+-- no notice; mana regen, which it raises, is hidden too (GetManaRegen), and whose
+-- buff it is and how long it lasts are refused (GetUnitAuraInstanceIDs, his 18:27 recording). So it
+-- is told by what else it could be. The author's 2026-12-12 16:43 dungeon recording (a healing
+-- shaman, with the game's file): each of his 26 procs came in the frame of a cast of his (434
+-- casts: heals, totems, a shock), with the feed's SPELL_AURA_START, its name hidden. The other buffs
+-- gained in a cast's frame there: the cast's own (Water Shield, Nature's Swiftness...: not a heal,
+-- a shock or a totem), and Ancestral Fortitude 4 times, each with a critical heal on himself in that
+-- moment and no proc with one. Totems' buffs bring no SPELL_AURA_START. So 26 of 26, nothing false.
+-- Nine other players' 36 procs in the game's files: with attacks counted, druids and priests had
+-- others in a cast's frame (Nature's Grace, Eclipse, Spirit Tap), so for other classes only heals
+-- count. Clearcasting comes in a cast's frame too: told by a spell free since then.
+------------------------------------------------------------------------
+local INSIGHT, INSIGHT_ENCHANT, INSIGHT_LASTS, INSIGHT_SHOWN = 1299796, 8216, 10, 4
+-- A rank of each healing spell, as in the game's files; the name is asked, so every rank counts
+local HEAL_SPELLS = {1064, 8005, 8008, 408521, -- Chain Heal, Healing Wave, Lesser Healing Wave, Riptide
+    2050, 2055, 2061, 2060, 596, 6074, -- Lesser Heal, Heal, Flash Heal, Greater Heal, Prayer of Healing, Renew
+    5185, 8936, 774, 18562, -- Healing Touch, Regrowth, Rejuvenation, Swiftmend (not Wild Growth: a buff on your group)
+    1026, 19942} -- Holy Light, Flash of Light
+-- A shaman's totems, and what places or recalls them: their buffs bring no SPELL_AURA_START. By name, not
+-- every cast the game calls neither harmful nor helpful: an item's use may be one, and give a buff
+local TOTEM_SPELLS = {10442, 10614, 10463, 10438, 10408, 8166, 1325256, 10497, 2484, 8143, 8170, 8177, 8184, 10479,
+    10526, 10627, 10428, 15112, 10587, 6495, 437009, 36936, 66842}
+local insight = {casts = {}, critAt = -100, shownAt = -100, names = {}}
+-- The enchant on a weapon you hold. The item link's second number; kept from the last time it was readable
+local function InsightWorn()
+    if type(GetInventoryItemLink) ~= "function" then return false end
+    local worn = false
+    for slot = 16, 17 do
+        local ok, link = pcall(GetInventoryItemLink, "player", slot)
+        if not ok or IsSecret(link) then return insight.worn == true end
+        if type(link) == "string" and tonumber(link:match("item:%d+:(%d+)")) == INSIGHT_ENCHANT then worn = true end
+    end
+    if worn ~= insight.worn then
+        insight.worn = worn
+        Log("Insight's enchant on your weapon: %s", tostring(worn))
+        FFT:Listen() -- your casts and heals on you are heard only with it on
+    end
+    return worn
+end
+local function Among(name, ids)
+    local names = insight.names[ids]
+    if not names then
+        names = {}
+        for _, id in ipairs(ids) do
+            local n = Plain(C_Spell.GetSpellName(id))
+            if type(n) == "string" then names[n] = true end
+        end
+        if next(names) then insight.names[ids] = names end
+    end
+    return names[name] == true
+end
+-- Whether a buff gained in this cast's frame can't be the cast's own
+local function GivesNoBuff(c)
+    if not c.name then return false end
+    if Among(c.name, HEAL_SPELLS) then return not (FFT.HotOnYou and FFT.HotOnYou(c.name, c.t)) end
+    if Plain(UnitClass and select(2, UnitClass("player"))) ~= "SHAMAN" then return false end
+    return Plain(C_Spell.IsSpellHarmful(c.id)) == true or Among(c.name, TOTEM_SPELLS)
+end
+-- why not, or nil when the buff gained at t is Insight
+local function NotInsight(t)
+    local up = ClearAura(INSIGHT)
+    if up ~= nil then return not up and "your buffs say so" or nil end
+    if t - insight.shownAt < INSIGHT_LASTS - 0.5 then return "Insight is on already" end
+    local any = false
+    for _, c in ipairs(insight.casts) do
+        if math.abs(c.t - t) <= SAME_FRAME then
+            if not GivesNoBuff(c) then return ("%s may give a buff"):format(tostring(c.name)) end
+            any = true
+        end
+    end
+    if not any then return "no cast of yours in its frame" end
+    if insight.critAt >= t - 0.002 then return "a critical heal on you" end
+    local _, free = FreeCast()
+    if free and free.freeSince and free.freeSince >= t - SAME_FRAME then return "a spell is free since then" end
+end
+-- The feed's SPELL_AURA_START (Alerts.lua OnAuraNotice): decided 0.1 s later, as the frame's cast may
+-- come after it and a heal's number on you comes a frame later
+function FFT.InsightGain()
+    local db = FFT.db
+    if not (db and db.enabled and db.showInsight) or not InsightWorn() then return end
+    local t = GetTime()
+    C_Timer.After(0.1, function()
+        local no = NotInsight(t)
+        if no then return Log("a buff gained %.2f s ago isn't Insight: %s", GetTime() - t, no) end
+        if not (db.enabled and db.showInsight) or t - insight.shownAt < 1 then return end
+        insight.shownAt = t
+        local name = Plain(C_Spell.GetSpellName(INSIGHT))
+        Log("Insight alert shown")
+        FFT:ProcShow("insight", FFT.Color("colorProc"), FFT.SpellIconText(INSIGHT) .. (type(name) == "string" and name or "Insight") .. "!",
+            nil, nil, INSIGHT_SHOWN)
+    end)
+end
+local insightWeapon = CreateFrame("Frame")
+FFT.ListenWhile(insightWeapon, {"PLAYER_ENTERING_WORLD", "PLAYER_EQUIPMENT_CHANGED"},
+    function(db) return db.enabled and db.showInsight end)
+insightWeapon:SetScript("OnEvent", InsightWorn)
+local insightWatch = CreateFrame("Frame")
+FFT.ListenWhile(insightWatch, {{"UNIT_SPELLCAST_SUCCEEDED", "player"}, {"UNIT_COMBAT", "player"}},
+    function(db) return db.enabled and db.showInsight and insight.worn end)
+insightWatch:SetScript("OnEvent", function(_, event, _, a2, a3)
+    local now = GetTime()
+    if event == "UNIT_COMBAT" then -- (action, flag: never hidden)
+        if Plain(a2) == "HEAL" and Plain(a3) == "CRITICAL" then insight.critAt = now end
+        return
+    end
+    local id = Plain(a3)
+    while insight.casts[1] and now - insight.casts[1].t > 1 do table.remove(insight.casts, 1) end
+    if type(id) ~= "number" then return end
+    local name = Plain(C_Spell.GetSpellName(id))
+    insight.casts[#insight.casts + 1] = {t = now, id = id, name = type(name) == "string" and name or nil}
+end)

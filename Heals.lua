@@ -364,6 +364,17 @@ local function HealIcon(h, lineAt, kind)
     FFT.SetIcon(h, fit.spell, fit.name)
 end
 
+-- (1.32.0) Whether your cast at t put a heal over time's buff on you, or may have (target unknown):
+-- for Insight (Procs.lua), whose buff is told by no other one being possible
+function FFT.HotOnYou(name, t)
+    local tickers = db().healTickers
+    if not (Learned(name) or tickers and tickers[name]) then return false end
+    for _, c in ipairs(casts) do
+        if c.name == name and InFrame(c.t, t) then return c.guid == nil or c.guid == PlayerGuid() end
+    end
+    return true
+end
+
 function FFT:OnPlayerCast(castGUID, spellID)
     spellID = Plain(spellID)
     if not spellID or not Plain(C_Spell.IsSpellHelpful(spellID)) then return end

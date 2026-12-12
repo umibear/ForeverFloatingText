@@ -52,6 +52,9 @@ if REPLAY_FPS then
     function GetFramerate() return REPLAY_FPS end
 end
 
+-- (1.32.0) REPLAY_GLOBALS (optional): game functions the recording's character needs (the held weapon's link)
+for name, v in pairs(env.REPLAY_GLOBALS or {}) do _G[name] = v end
+
 local form
 function GetShapeshiftFormID() return form end
 -- the player's own settings, saved with the log (misses on or off change what lines are used up)
@@ -87,6 +90,7 @@ SIM.spells[5176] = SIM.spells[5176] or {name = "Wrath", harmful = true} -- asked
 SIM.spells[3599] = SIM.spells[3599] or {name = "Searing Totem"}
 -- (1.31.71) and Classes.lua's that aren't among them
 for id, name in pairs({[10608] = "Windfury Totem", [9784] = "Iron Shield Spike", [9782] = "Mithril Shield Spike",
+    [8005] = "Healing Wave", [8008] = "Lesser Healing Wave", -- (1.32.0) Procs.lua's
     [16624] = "Thorium Shield Spike", [20240] = "Retaliation", [1260198] = "Touch of the Grave"}) do
     SIM.spells[id] = SIM.spells[id] or {name = name}
 end
@@ -159,6 +163,7 @@ end
 SIM.Fire("ADDON_LOADED", "ForeverFloatingText")
 FFT:WriteOwnClogFilter()
 SIM.Fire("PLAYER_LOGIN")
+if env.REPLAY_GLOBALS then SIM.Fire("PLAYER_EQUIPMENT_CHANGED", 16) end -- (1.32.0) the weapon is looked at
 SlashCmdList.FOREVERFLOATINGTEXT("debug")
 SIM.target = "nameplate1"
 
@@ -301,6 +306,10 @@ for i = first + 1, last do
                 table.insert(healsFired[hUnit], {t = GetTime(), orig = ts})
                 SIM.Fire("UNIT_COMBAT", hUnit, "HEAL", hFlag, SIM.Secret(1), 8)
             end)
+        end
+        -- (1.32.0) a buff gained, as the feed tells it in a fight: its name hidden (Insight, Procs.lua)
+        if rest == "aura SPELL_AURA_START <secret>" then
+            At(function() SIM.Fire("COMBAT_TEXT_UPDATE", "SPELL_AURA_START") end)
         end
         local pAction, pFlag, pSchool = rest:match("^player (%u+) ([%u_]*) ?<secret> school (%d+)$")
         if pAction then

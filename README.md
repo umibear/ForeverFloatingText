@@ -25,7 +25,8 @@ as yours.
   them; `/fft hide <buff>` leaves one out)
 - Procs that stay on screen until you use them: the game's own proc notices ("Maelstrom Ready!"),
   spells it lights up ("Clearcasting!"), reactive abilities while you can use them (Overpower, Revenge,
-  Execute, Riposte, Counterattack, Hammer of Wrath...), Stormstrike reset
+  Execute, Riposte, Counterattack, Hammer of Wrath...), Stormstrike reset;
+  the Insight weapon enchant's proc, for 4 seconds
 - Items and money you loot, items in their quality color
 - Experience, honor, reputation, skill gains and currency, with your loot
 - Crowd control on you with the procs, kept while it lasts, if you want it (the game shows it

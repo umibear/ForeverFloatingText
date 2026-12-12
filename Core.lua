@@ -68,6 +68,7 @@ FFT.DEFAULTS = {
     buffsY = 200,
     showPeriodicPower = false, -- (1.31.0) Mana Spring and Blessing of Wisdom ticks every 2 s: off unless chosen
     layout2 = false,       -- (1.31.0) set once the new layout's defaults were put on an older DB
+    showInsight = true, -- (1.32.0) "Insight!" alert, a weapon enchant's proc (Procs.lua)
     showStormstrikeReset = true, -- (1.28.0) "Stormstrike!" when a dodge resets its cooldown
     showWindfury = true,    -- (1.30.1) "Windfury!" when a Windfury proc's first attack is shown as yours
     showHandOfJustice = true, -- (1.31.39) "Hand of Justice!" when the trinket gives you an extra attack

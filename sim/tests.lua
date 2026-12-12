@@ -4741,15 +4741,122 @@ Test("nothing learned yet: a hasted swing's hit is looked for at 0.464 s, less b
     Eq(#Decisions("show"), 2, "both swings shown")
 end)
 
+-- (1.32.0) Insight, a weapon enchant's buff told in a fight by what else it could be (Procs.lua); the
+-- moments are the author's 2026-12-12 16:43 dungeon recording's
+local function InsightGame(class, enchant)
+    NewGame(); As(class)
+    GetInventoryItemLink = function(_, slot) if slot == 16 then return "|Hitem:1234:" .. (enchant or 8216) .. ":0:0|h[A Mace]|h" end end
+    C_Secrets = {ShouldSpellAuraBeSecret = function() return true end, ShouldAurasBeSecret = function() return true end}
+    SIM.units.player = {guid = "Player-1-0001", name = "You"}
+    SIM.AddUnit("party1", {guid = "Player-1-0002", name = "Friend"})
+    for id, name in pairs({[1064] = "Chain Heal", [8005] = "Healing Wave", [408521] = "Riptide", [774] = "Rejuvenation",
+        [24398] = "Water Shield", [16188] = "Nature's Swiftness"}) do SIM.spells[id] = {name = name, helpful = true} end
+    SIM.spells[10442] = {name = "Strength of Earth Totem"}
+    SIM.spells[10448] = {name = "Flame Shock", harmful = true}
+    SIM.Fire("PLAYER_EQUIPMENT_CHANGED", 16)
+end
+local function InsightEnd() GetInventoryItemLink, C_Secrets = nil, nil end
+local insightCasts = 0
+local function CastGain(t, id, target, more)
+    At(t, function()
+        insightCasts = insightCasts + 1
+        local guid = "Cast-insight-" .. insightCasts
+        SIM.Fire("UNIT_SPELLCAST_SENT", "player", target or "", guid, id)
+        SIM.Fire("COMBAT_TEXT_UPDATE", "SPELL_AURA_START")
+        SIM.Fire("UNIT_SPELLCAST_SUCCEEDED", "player", guid, id)
+    end)
+    if more then At(t + 0.012, more) end
+end
+local function InsightShown()
+    local n = 0
+    for _, l in ipairs(ForeverFloatingTextLog.lines) do if l:find("Insight alert shown", 1, true) then n = n + 1 end end
+    return n
+end
+Test("Insight: a hidden buff gained with a heal, a shaman's totem or shock is its proc, shown for 4 s", function()
+    InsightGame("SHAMAN")
+    CastGain(1, 1064, "Friend")
+    Run(4)
+    Eq(InsightShown(), 1, "with a Chain Heal")
+    Eq(G.FFT:ProcsUp()[1], "insight", "still up")
+    Run(5.5)
+    Eq(#G.FFT:ProcsUp(), 0, "gone after 4 s, not its whole 10")
+    CastGain(6, 8005, "Friend")
+    Run(12)
+    Eq(InsightShown(), 1, "a buff while it is on isn't another")
+    CastGain(13, 10442); CastGain(25, 10448, "Mob"); CastGain(37, 408521, "Friend")
+    Run(50)
+    Eq(InsightShown(), 4, "with a totem, a shock and a Riptide on another")
+    InsightEnd()
+end)
+Test("Insight isn't told where another buff may have come", function()
+    InsightGame("SHAMAN")
+    CastGain(1, 24398); CastGain(13, 16188)
+    Run(15)
+    Eq(InsightShown(), 0, "the cast's own buff")
+    At(16, function() SIM.Fire("COMBAT_TEXT_UPDATE", "SPELL_AURA_START") end)
+    Run(17)
+    Eq(InsightShown(), 0, "no cast of yours: someone's Battle Shout")
+    CastGain(18, 1064, "Friend", function() SIM.Fire("UNIT_COMBAT", "player", "HEAL", "CRITICAL", SIM.Secret(1), 8) end)
+    Run(20)
+    Eq(InsightShown(), 0, "a critical heal on you: Ancestral Fortitude")
+    SIM.spells[17038] = {name = "Winterfall Firewater", helpful = true}
+    SIM.spells[99001] = {name = "Odd Elixir"} -- neither harmful nor helpful, as some items' uses
+    CastGain(20.3, 17038); CastGain(20.6, 99001)
+    Run(21)
+    Eq(InsightShown(), 0, "an elixir is a cast of its own")
+    CastGain(21, 408521, "You")
+    Run(23)
+    Eq(InsightShown(), 0, "Riptide on yourself: its own buff")
+    CastGain(24, 1064, "Friend")
+    At(24, function() CastGain(24, 24398) end)
+    Run(26)
+    Eq(InsightShown(), 0, "Water Shield in the same frame")
+    G.FFT.db.showInsight = false
+    CastGain(30, 1064, "Friend")
+    Run(32)
+    Eq(InsightShown(), 0, "turned off")
+    InsightEnd()
+    InsightGame("SHAMAN", 99)
+    CastGain(1, 1064, "Friend")
+    Run(3)
+    Eq(InsightShown(), 0, "no such enchant on the weapon")
+    InsightEnd()
+    InsightGame("PRIEST")
+    CastGain(1, 10448, "Mob")
+    Run(3)
+    Eq(InsightShown(), 0, "another class's attack may give a talent's buff")
+    CastGain(4, 774, "Friend")
+    Run(6)
+    Eq(InsightShown(), 1, "its heals count")
+    InsightEnd()
+end)
+Test("Insight out of combat: your buffs are read, and say it outright", function()
+    InsightGame("SHAMAN")
+    local on = false
+    C_Secrets.ShouldSpellAuraBeSecret = function() return false end
+    C_UnitAuras = {GetAuraDataByIndex = function() end, GetPlayerAuraBySpellID = function(id)
+        if id == 1299796 and on then return {spellId = id} end
+    end}
+    CastGain(1, 1064, "Friend")
+    Run(3)
+    Eq(InsightShown(), 0, "not among your buffs")
+    At(4, function() on = true end)
+    CastGain(4, 24398)
+    Run(6)
+    Eq(InsightShown(), 1, "among them, whatever was cast")
+    InsightEnd()
+end)
+
 Test("/fft spells names the attacks in your spellbook the addon doesn't know", function()
     NewGame()
     SIM.spells[348] = {name = "Immolate", harmful = true}
     SIM.spells[8921] = {name = "Moonfire", harmful = true}
+    SIM.spells[8012] = {name = "Purge", harmful = true} -- does no damage: nothing to learn (1.32.0)
     SIM.spells[999001] = {name = "New Strike", harmful = true}
     SIM.spells[999002] = {name = "Old Strike", harmful = true}
     SIM.spells[999003] = {name = "Some Buff", helpful = true}
     ForeverFloatingTextDB.spellSchools = {["Old Strike"] = 1}
-    local ids = {8921, 999001, 999002, 999003, 999001}
+    local ids = {8921, 8012, 999001, 999002, 999003, 999001}
     C_SpellBook = {
         GetNumSpellBookSkillLines = function() return 1 end,
         GetSpellBookSkillLineInfo = function() return {itemIndexOffset = 0, numSpellBookItems = #ids} end,
@@ -4761,7 +4868,7 @@ Test("/fft spells names the attacks in your spellbook the addon doesn't know", f
     C_SpellBook = nil
     SlashCmdList.FOREVERFLOATINGTEXT("spells")
     print = old
-    Ok((said[1] or ""):find("3 attack spells in your spellbook: 1 known from the start, 1 learned", 1, true), "counted: " .. tostring(said[1]))
+    Ok((said[1] or ""):find("4 attack spells in your spellbook: 2 known from the start, 1 learned", 1, true), "counted: " .. tostring(said[1]))
     Ok((said[2] or ""):find("not known yet: New Strike.", 1, true), "named: " .. tostring(said[2]))
     Ok((said[3] or ""):find("can't be read", 1, true), "without the spellbook: " .. tostring(said[3]))
 end)
