@@ -3023,19 +3023,31 @@ end
 -- apart they were and the line's kind ("heal", "hot", or "any" when colors can't tell), or nil.
 -- A heal's line came 0.006-0.007s before its UNIT_COMBAT in the logs (2026-11-06, Healing Wave and
 -- First Aid ticks), so the same window as for damage.
-function FFT:ClogTakeHealLine(now)
+-- (1.32.1) refuse (optional): {heal = true} or {hot = true}, kinds this heal can't take (Heals.lua)
+function FFT:ClogTakeHealLine(now, refuse)
     SetAsideSwingMessages()
     local best, bestD
     for _, m in ipairs(clogMsgs) do
         local d = math.abs(m.t - now)
         if not m.used and d <= CLOG_WINDOW and (m.kind == "heal" or m.kind == "hot" or m.kind == "any")
-            and (not best or d < bestD) then
+            and not (refuse and refuse[m.kind]) and (not best or d < bestD) then
             best, bestD = m, d
         end
     end
     if not best then return nil end
     best.used = true
     return best.t - now, best.kind
+end
+-- (1.32.1) Were heal lines of both kinds ("heal" and "hot") of yours within `within` s of this moment,
+-- taken or not? Then a heal that could be either took one of them by its time alone (Heals.lua).
+function FFT:ClogHealMixed(now, within)
+    local heal, hot = false, false
+    for _, m in ipairs(clogMsgs) do
+        if math.abs(m.t - now) <= within then
+            if m.kind == "heal" then heal = true elseif m.kind == "hot" then hot = true end
+        end
+    end
+    return heal and hot
 end
 FFT.CLOG_WINDOW = CLOG_WINDOW
 

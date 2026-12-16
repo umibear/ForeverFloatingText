@@ -200,12 +200,24 @@ end
 ------------------------------------------------------------------------
 local ICON_HOT_WINDOW = 30 -- seconds after its cast a spell may still tick (Riptide 15 s, Regrowth 21 s)
 local HOT_LEARN = 0.12     -- seconds a tick may be off its beat while learning (the open world's spread)
--- How far a tick may be off its beat. Inside an instance 0.02 (the healer log's Riptide within 0.01
--- of 3.000 s; a totem's tick 0.033 s after one took its icon at 0.05: there 5 of 514 Riptide ticks
--- had a totem tick on their unit 0.12 s before them, none 0.02 s before); in the open world 0.12
--- (the 2026-12-11 druid log: Rejuvenation's ticks -0.079..+0.042 off, 3 of 16 got its icon at
--- 0.02). Not known yet (IsInInstance unread): 0.02.
-local HOT_BEAT_INSTANCE, HOT_BEAT_WORLD = 0.02, 0.12
+-- How far a tick may be off its beat. Inside an instance 0.035 (1.32.1; 0.02 before: the healer log's
+-- Riptide within 0.01 of 3.000 s; a totem's tick 0.033 s after one took its icon at 0.05: there 5 of
+-- 514 Riptide ticks had a totem tick on their unit 0.12 s before them, none 0.02 s before). The
+-- author's 2026-12-15 raid: the game's file keeps Riptide within 0.02 s of its beat, but the frames of
+-- its cast and of its tick's line add up to a frame each: 7 of 396 lines were 0.02-0.034 s off and had
+-- no icon. A beat is a spell's only up to its last tick (Spells.lua HEAL_TICKS), and a tick in a
+-- crowded moment still uses its beat up. In the open world 0.12 (the 2026-12-11 druid log:
+-- Rejuvenation's ticks -0.079..+0.042 off, 3 of 16 got its icon at 0.02). Not known yet
+-- (IsInInstance unread): the instance's.
+local HOT_BEAT_INSTANCE, HOT_BEAT_WORLD = 0.035, 0.12
+-- (1.32.1) A heal line a frame after its cast's (8-23 ms): 12 of 263 casts' first lines in the author's
+-- 2026-12-15 raid, 9 of 186 in the 2026-12-12 dungeon; none later than 0.023 s.
+local LINE_LATE = 0.035
+-- (1.32.1) Your healing totem (Spells.lua HEAL_TOTEMS) from its cast until a cast that ends it:
+-- {t, name, spell}. Its ticks heal your own party, every 2 s, at a moment that moves (no beat); the
+-- longest-lived in the files ticked for 276 s.
+local healTotem
+local HEAL_TOTEM_LASTS = 300
 local inInstance           -- the last readable IsInInstance(), nil until one is read
 -- logged when it changes, and (always) when a recording starts
 local function HotBeat(always)
@@ -218,6 +230,15 @@ local function HotBeat(always)
     end
     if inInstance == false then return HOT_BEAT_WORLD end
     return HOT_BEAT_INSTANCE
+end
+-- (1.32.1) the beat (1 = one period after the cast) a spell's tick at off lands on within tol, only up
+-- to its last tick when Spells.lua knows how many it has
+local function SpellBeat(name, off, period, tol)
+    local k = math.floor(off / period + 0.5)
+    if k < 1 or math.abs(off - k * period) > tol then return nil end
+    local most = FFT.HealTicks and FFT.HealTicks(name)
+    if most and k > most then return nil end
+    return k
 end
 -- (1.31.68) A recording begun with /fft debug mid-session missed the line logged at the first
 -- read (the author's 2026-12-11 19:50 druid log: no "instance:" line, yet its ticks were named
@@ -299,6 +320,42 @@ local function CastPeriod(offs)
     end
 end
 
+-- (1.32.1) Can this cast of yours have made a heal at once on h? Not a spell that never heals so
+-- (Spells.lua NO_HEAL: Water Shield, Nature's Swiftness, totems, cures), and on its own target unless
+-- it is Chain Heal (its jumps go anywhere) or its target is unknown. Before, any helpful cast in the
+-- line's frame counted, so a Chain Heal ending with an instant Riptide (15 times in the author's
+-- 2026-12-15 raid), a Water Shield (10) or Nature's Swiftness (2) left its heals with no icon.
+local function CanHealHere(c, h)
+    if FFT.NoHeal and FFT.NoHeal(c.name) then return false end
+    return c.chain or not c.guid or c.guid == h.guid
+end
+
+-- (1.32.1) Could one of your spells on this unit (or on an unknown one, or Wild Growth on anyone:
+-- Spells.lua HEAL_SPREADS) tick on it now? Its newest cast with a tick period known and the tick near
+-- its beat (HOT_LEARN, the open world's spread, and the heal line's window: at is the heal's, not its
+-- line's), up to its last tick; or any such cast whose period
+-- isn't known, that didn't heal at once and isn't one that never heals (Spells.lua NO_HEAL: there a
+-- Water Shield on you or a Nature's Swiftness kept your totem's ticks from their icon for 30 s).
+local function CouldTick(guid, at)
+    local tickers = db().healTickers or {}
+    local seen = {}
+    for i = #iconCasts, 1, -1 do
+        local c = iconCasts[i]
+        if (c.guid == nil or c.guid == guid or (FFT.HealSpreads and FFT.HealSpreads(c.name))) and c.t < at
+            and at - c.t <= ICON_HOT_WINDOW and not seen[c.name] and not Cured(c)
+            and not (FFT.HealTotem and FFT.HealTotem(c.name)) then
+            seen[c.name] = true
+            local p = tickers[c.name]
+            if p then
+                if SpellBeat(c.name, at - c.t, p, HOT_LEARN + (FFT.CLOG_WINDOW or 0.06)) then return true end
+            elseif not c.direct and not c.chain and not (FFT.NoHeal and FFT.NoHeal(c.name)) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 local function HealIcon(h, lineAt, kind)
     -- two heals on one unit in one moment: either may have taken either line (none such among the
     -- healer log's; its wrong ones came a frame or two apart: HOT_BEAT, one tick per beat)
@@ -307,13 +364,22 @@ local function HealIcon(h, lineAt, kind)
     if kind ~= "hot" then
         local found, n = nil, 0
         for _, c in ipairs(iconCasts) do
-            if InFrame(c.t, lineAt) then found, n = c, n + 1 end
+            if InFrame(c.t, lineAt) and CanHealHere(c, h) then found, n = c, n + 1 end
+        end
+        -- (1.32.1) none in the line's own frame: the line a frame late (LINE_LATE), from a cast that
+        -- hasn't had all its lines yet (Chain Heal three, the others one)
+        if n == 0 then
+            for _, c in ipairs(iconCasts) do
+                local dt = lineAt - c.t
+                if dt > 0.002 and dt <= LINE_LATE and (c.lines or 0) < (c.chain and 3 or 1) and CanHealHere(c, h) then
+                    found, n = c, n + 1
+                end
+            end
         end
         if n == 1 then
             found.direct = true
-            -- on its target (Chain Heal's jumps on anyone): a totem's tick on another unit with your
-            -- Healing Wave's line took its icon (the healer log, 518198.868)
-            if found.chain or not found.guid or found.guid == h.guid then FFT.SetIcon(h, found.spell, found.name) end
+            found.lines = (found.lines or 0) + 1
+            FFT.SetIcon(h, found.spell, found.name)
         end
         return
     end
@@ -325,7 +391,8 @@ local function HealIcon(h, lineAt, kind)
     for i = #iconCasts, 1, -1 do
         local c = iconCasts[i]
         if c.guid == h.guid and c.t < lineAt and lineAt - c.t <= ICON_HOT_WINDOW
-            and (not c.direct or tickers[c.name]) and not Cured(c) and not newest[c.name] then
+            and (not c.direct or tickers[c.name]) and not Cured(c) and not newest[c.name]
+            and not (FFT.HealTotem and FFT.HealTotem(c.name)) then
             newest[c.name] = c
             names = names + 1
         end
@@ -341,17 +408,29 @@ local function HealIcon(h, lineAt, kind)
         local p = CastPeriod(only.offs)
         if p then Vote(only, p) end
     end
-    if h.crowded then return end
     local fit, beat, dev, dev2
     local tol = HotBeat()
     for name, c in pairs(newest) do
-        local k = tickers[name] and Beat(lineAt - c.t, tickers[name], tol)
+        local k = tickers[name] and SpellBeat(name, lineAt - c.t, tickers[name], tol)
         if k then
             local d = math.abs(lineAt - c.t - k * tickers[name])
             if not dev or d < dev then fit, beat, dev, dev2 = c, k, d, dev elseif not dev2 or d < dev2 then dev2 = d end
         end
     end
-    if not fit then return end
+    -- (1.32.1) in a crowded moment the spell's tick still came: its beat is used up, so a totem's tick
+    -- a frame or two later isn't taken for it
+    if h.crowded then
+        if fit and not (dev2 and dev2 - dev < 0.06) then fit.beats = fit.beats or {}; fit.beats[beat] = true end
+        return
+    end
+    if not fit then
+        -- (1.32.1) your healing totem's tick: on someone of your own party, while it is out, with
+        -- nothing else of yours that could tick there (CouldTick). Its 2 s ticks don't keep a beat
+        -- (Spells.lua HEAL_TOTEMS), so it is told by what it can't be. Before, none of its ticks had an
+        -- icon: 695 of the 775 heals shown with none in the author's 2026-12-15 raid.
+        if healTotem and lineAt - healTotem.t <= HEAL_TOTEM_LASTS and h.party and not CouldTick(h.guid, lineAt) then FFT.SetIcon(h, healTotem.spell, healTotem.name) end
+        return
+    end
     -- two spells' beats: the clearly nearer one's (1.31.70: Regrowth and Rejuvenation cast 0.13 s
     -- apart, the author's 2026-12-12 log, 1710777.263), else either's
     if dev2 and dev2 - dev < 0.06 then return end
@@ -377,7 +456,13 @@ end
 
 function FFT:OnPlayerCast(castGUID, spellID)
     spellID = Plain(spellID)
-    if not spellID or not Plain(C_Spell.IsSpellHelpful(spellID)) then return end
+    if not spellID then return end
+    -- (1.32.1) your healing totem, out or away; before the helpful check: the game calls totems'
+    -- casts neither helpful nor harmful (the author's 2026-12-15 raid log)
+    local totem = FFT.HealTotem and FFT.HealTotem(Plain(C_Spell.GetSpellName(spellID)))
+    if totem == "heals" then healTotem = {t = GetTime(), name = Plain(C_Spell.GetSpellName(spellID)), spell = spellID}
+    elseif totem == "ends" then healTotem = nil end
+    if not Plain(C_Spell.IsSpellHelpful(spellID)) then return end
     local name = Plain(C_Spell.GetSpellName(spellID))
     if not name then return end
     FFT.SeedSpell(name) -- (1.31.70) its ticks' period, from Spells.lua
@@ -518,6 +603,45 @@ local function ShowHeal(h)
     FFT:Show(nil, nil, FFT.Color("colorHeal"), crit, opts)
 end
 
+-- (1.32.1) The kinds of line this heal can't be: a heal-at-once line ("heal") once its unit has had as
+-- many as your casts that could reach it (at least one); a tick line ("hot") on someone outside your own
+-- party that none of your spells could be ticking on (your healing totem reaches only your party). In
+-- the author's 2026-12-15 raid 24 heals were shown on someone yours wasn't on: a stranger's heal landing
+-- with your Chain Heal's on one unit took a second of its lines (its jump on someone else was left
+-- out), and tick lines of your totem went to raid members outside your party.
+local function Refuse(h, at)
+    if not h.guid then return nil end
+    local refuse
+    if h.moment then
+        local can = 0
+        for _, c in ipairs(iconCasts) do
+            if at - c.t >= -0.1 and at - c.t <= CHAIN_WINDOW and CanHealHere(c, h) then can = can + 1 end
+        end
+        if (h.moment[h.guid] or 0) >= math.max(1, can) then refuse = {heal = true} end
+    end
+    if not h.party and not CouldTick(h.guid, at) then
+        refuse = refuse or {}
+        refuse.hot = true
+    end
+    return refuse
+end
+
+-- (1.32.1) Could this heal be a cast's heal at once and a tick of yours both, in a moment with lines of
+-- both kinds? Then which line it took went by time alone, and its icon can't be told (as for two heals
+-- on one unit: h.crowded). The author's 2026-12-15 raid: Chain Heal's three lines and the totem's two
+-- 0.01 s later, five heals in the next frame; three of them could be either and got the wrong icon.
+local function EitherKind(h, at)
+    if not h.guid or not FFT.ClogHealMixed or not FFT:ClogHealMixed(at, LINE_LATE) then return false end
+    local direct = false
+    for _, c in ipairs(iconCasts) do
+        local dt = at - c.t
+        if dt >= -0.002 and dt <= (FFT.CLOG_WINDOW or 0.06) and CanHealHere(c, h) then direct = true end
+    end
+    if not direct then return false end
+    if h.party and healTotem and at - healTotem.t <= HEAL_TOTEM_LASTS then return true end
+    return CouldTick(h.guid, at)
+end
+
 -- Combat Log mode (1.15.6): a heal is yours when a heal line of yours came with it, as for damage
 -- (Core.lua, "Combat Log mode"). The Forever Floating Text filter sends one for each of your heals and
 -- heal-over-time ticks (Healing Wave, First Aid, totems...), in their own colors. A heal with no line
@@ -531,8 +655,13 @@ local function ByCombatLog(h, at, final)
         if ns.IsLogging() then Log("%s heal %s %s: not yours (a unit you can attack)", h.unit, S(h.amount), S(h.flag)) end
         return
     end
-    local d, kind = FFT:ClogTakeHealLine(at)
+    local d, kind = FFT:ClogTakeHealLine(at, Refuse(h, at))
     if d then
+        if kind == "heal" and h.moment then
+            local key = h.guid or h.unit
+            h.moment[key] = (h.moment[key] or 0) + 1
+        end
+        if not h.crowded and EitherKind(h, at) then h.crowded = true end
         HealIcon(h, at + d, kind)
         if kind == "hot" and not db().showHotTicks then
             return Log("%s heal %s %s: yours, a tick (ticks are off)", h.unit, S(h.amount), S(h.flag))
@@ -586,7 +715,8 @@ local function Resolve()
         -- (1.31.63) two heals on one unit in this moment: which line is whose can't be told (HealIcon)
         local onUnit = {}
         for _, h in ipairs(list) do onUnit[h.guid or h.unit] = (onUnit[h.guid or h.unit] or 0) + 1 end
-        for _, h in ipairs(list) do h.crowded = onUnit[h.guid or h.unit] > 1 end
+        local moment = {} -- (1.32.1) unit -> heal-at-once lines taken in this moment (Refuse)
+        for _, h in ipairs(list) do h.crowded, h.moment = onUnit[h.guid or h.unit] > 1, moment end
         table.sort(list, function(a, b)
             if a.score ~= b.score then return a.score > b.score end
             if (a.group or false) ~= (b.group or false) then return a.group or false end
@@ -698,6 +828,8 @@ function FFT:OnHeal(unit, flag, amount)
         if h.enemy == nil then h.enemy = (Plain(UnitCanAttack("player", unit)) == true) end
     else
         if own then h.group = true end -- player, pet, party1, raid3: someone of your group
+        -- (1.32.1) of your own party (in a raid, your subgroup): your totems reach only them
+        if unit == "player" or unit == "pet" or unit:find("^party") then h.party = true end
         if not h.nameUnit then h.nameUnit = unit end -- party1 / raid3 / target: used for the name
     end
     if not queuedAt then

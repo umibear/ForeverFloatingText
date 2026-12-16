@@ -852,7 +852,9 @@ Test("heal icons: outdoors a tick up to 0.12 s off its beat has its spell's; the
     Eq(Count(ForeverFloatingTextLog.lines, "  instance: false"), 1, "where it is, logged once")
 end)
 
-Test("heal icons: inside an instance a tick keeps within 0.02 s of its beat", function()
+-- (1.32.1) 0.035 s, a frame either side (0.02 before): the author's 2026-12-15 raid, Riptide's lines
+-- up to 0.034 s off its beat while the game's file had its ticks within 0.02 s
+Test("heal icons: inside an instance a tick keeps within 0.035 s of its beat", function()
     NewGame({without = UNLISTED})
     TwoFriends()
     SIM.instance = true
@@ -861,9 +863,9 @@ Test("heal icons: inside an instance a tick keeps within 0.02 s of its beat", fu
     RejuvCasts(60, REJUV[1]); RejuvCasts(80, REJUV[2])
     Run(95)
     local I, N = "|T2005:0|t +%s %s", "+%s %s"
-    -- learned as outdoors (votes fit within 0.12), at the third cast's third tick (8.967, -0.033: no
-    -- icon at 0.02); then of the ticks (on the 1/60 s clock) 6.000, 9.000, 12.000, 3.000, 11.983
-    Eq(HealFmts(), table.concat({N, N, N, N, N, N, N, N, N, N, N, N, N, I, I, I, I, N, N, I}, " | "), "icons")
+    -- learned as outdoors (votes fit within 0.12), at the third cast's third tick (8.967, -0.033); then
+    -- on the 1/60 s clock 12.033, 6.000, 9.000, 12.000, 3.000, 11.983 have it; 2.950, 5.950, 8.950 not
+    Eq(HealFmts(), table.concat({N, N, N, N, N, N, N, N, N, N, I, I, N, I, I, I, I, N, N, I}, " | "), "icons")
 end)
 
 -- (1.31.67) the old rule took any tick with one at twice its time: with the first tick's line
@@ -926,6 +928,134 @@ Test("heal icons: periods learned by the old rule are forgotten once", function(
     Eq(ForeverFloatingTextDB.learnVersion, 4, "once")
     NewGame({db = {learnVersion = 3, healTickers = {Riptide = 3}}})
     Eq(ForeverFloatingTextDB.healTickers.Riptide, 3, "a new one kept")
+end)
+
+-- (1.32.1) the author's 2026-12-15 raid (Heals.lua CanHealHere, LINE_LATE, SpellBeat, the healing totem, Refuse)
+local function ThreeFriends()
+    TwoFriends()
+    SIM.AddUnit("party3", {guid = "Player-1-000C", name = "Third"})
+end
+local function ShownOn()
+    local out = {}
+    for _, s in ipairs(Shown("damage")) do out[#out + 1] = tostring(s.args[2]) end
+    return table.concat(out, " ")
+end
+
+Test("heal icons: a cast in the line's frame that can't be its heal (Water Shield, Riptide on another) leaves it to the one that can", function()
+    NewGame()
+    ThreeFriends()
+    SIM.spells[331] = {name = "Healing Wave", helpful = true, icon = 2001}
+    SIM.spells[1064] = {name = "Chain Heal", helpful = true, icon = 2002}
+    SIM.spells[408521] = {name = "Riptide", helpful = true, icon = 2003}
+    SIM.spells[408510] = {name = "Water Shield", helpful = true, icon = 2007}
+    At(1, function()                                                  -- Chain Heal on Friend jumping to Third, Riptide on Other
+        CastOn(1064, "Friend"); CastOn(408521, "Other")
+        Line("SPELL_HEAL"); Line("SPELL_HEAL"); Line("SPELL_HEAL")
+        HealOn("party1", 400); HealOn("party3", 200); HealOn("party2", 300)
+    end)
+    At(3, function() CastOn(331, "Friend"); CastOn(408510, SIM.units.player.name); Line("SPELL_HEAL"); HealOn("party1", 500) end)
+    Run(4)
+    -- Other's: Chain Heal's jump or Riptide's heal, which can't be told
+    Eq(HealFmts(), "|T2002:0|t +%s %s | +%s %s | |T2002:0|t +%s %s | |T2001:0|t +%s %s", "icons")
+end)
+
+Test("heal icons: a heal line a frame after its cast has the cast's icon, on its target only", function()
+    NewGame()
+    TwoFriends()
+    SIM.spells[331] = {name = "Healing Wave", helpful = true, icon = 2001}
+    At(1, function() CastOn(331, "Friend") end)
+    At(1.017, function() Line("SPELL_HEAL"); HealOn("party1", 500) end)
+    At(3, function() CastOn(331, "Friend") end)
+    At(3.017, function() Line("SPELL_HEAL"); HealOn("party2", 500) end)
+    At(5, function() CastOn(331, "Friend") end)
+    At(5.05, function() Line("SPELL_HEAL"); HealOn("party1", 500) end) -- three frames after
+    Run(6)
+    Eq(HealFmts(), "|T2001:0|t +%s %s | +%s %s | +%s %s", "icons")
+end)
+
+Test("heal icons: a tick on a beat after the spell's last (Riptide's 6th and 7th) isn't the spell's", function()
+    NewGame()
+    TwoFriends()
+    SIM.instance = true
+    SIM.spells[408521] = {name = "Riptide", helpful = true, icon = 2003}
+    At(1, function() CastOn(408521, "Friend") end)
+    for k = 1, 7 do At(1 + 3 * k, function() Line("SPELL_PERIODIC_HEAL"); HealOn("party1", 80) end) end
+    Run(23)
+    local I, N = "|T2003:0|t +%s %s", "+%s %s"
+    Eq(HealFmts(), table.concat({I, I, I, I, I, N, N}, " | "), "five ticks")
+end)
+
+Test("heal icons: Healing Stream Totem's ticks on your party while it is out, where nothing else of yours ticks", function()
+    NewGame()
+    TwoFriends()
+    SIM.instance = true
+    SIM.spells[10463] = {name = "Healing Stream Totem", icon = 2010}   -- in game neither helpful nor harmful
+    SIM.spells[36936] = {name = "Totemic Recall", icon = 2011}
+    SIM.spells[408521] = {name = "Riptide", helpful = true, icon = 2003}
+    SIM.spells[16188] = {name = "Nature's Swiftness", helpful = true, icon = 2012}
+    local function Tick(unit) Line("SPELL_PERIODIC_HEAL"); HealOn(unit, 80) end
+    At(1, function() CastOn(10463, nil); CastOn(16188, nil) end)         -- a spell that never heals doesn't hide it
+    At(2.5, function() Tick("party1") end)                                -- the totem's
+    At(4, function() CastOn(408521, "Friend"); Line("SPELL_HEAL"); HealOn("party1", 300) end)
+    At(4.5, function() Tick("party2") end)                                -- the totem's
+    At(6.5, function() Tick("party1") end)                                -- the totem's, off Riptide's beat
+    At(7, function() Tick("party1") end)                                  -- Riptide's
+    At(10, function() Tick("party1") end)                                 -- Riptide's
+    At(10.1, function() Tick("party1") end)                               -- the totem's or Riptide's: can't be told
+    At(12, function() CastOn(36936, nil) end)
+    At(12.5, function() Tick("party2") end)                               -- the totem is away
+    Run(14)
+    local H, R, N = "|T2010:0|t +%s %s", "|T2003:0|t +%s %s", "+%s %s"
+    Eq(HealFmts(), table.concat({H, R, H, H, R, R, N, N}, " | "), "icons")
+end)
+
+-- the author's 2026-12-15 raid, 104375.102: Chain Heal's three lines, the totem's two 0.01 s later, five heals
+Test("heal icons: Chain Heal's and the totem's lines in one moment: a heal that could be either has no icon", function()
+    NewGame()
+    ThreeFriends()
+    SIM.inRaid = true
+    SIM.instance = true
+    SIM.AddUnit("raid7", {guid = "Player-1-000R", name = "Stranger"})
+    SIM.spells[1064] = {name = "Chain Heal", helpful = true, icon = 2002}
+    SIM.spells[10463] = {name = "Healing Stream Totem", icon = 2010}
+    At(1, function() CastOn(10463, nil) end)
+    At(5, function() CastOn(1064, "Stranger"); Line("SPELL_HEAL"); Line("SPELL_HEAL"); Line("SPELL_HEAL") end)
+    At(5.01, function()
+        Line("SPELL_PERIODIC_HEAL"); Line("SPELL_PERIODIC_HEAL")
+        HealOn("raid7", 400); HealOn("party1", 200); HealOn("party2", 80); HealOn("party3", 200); HealOn("player", 80)
+    end)
+    Run(6)
+    Eq(Count({HealFmts()}, "|T2002:0|t"), 1, "Chain Heal's on the stranger, whom the totem can't reach")
+    Eq(Count({HealFmts()}, "|T2010:0|t"), 0, "no totem's")
+end)
+
+Test("in a moment of more heals than lines, a unit takes no more heal lines than your casts that could reach it", function()
+    NewGame()
+    ThreeFriends()
+    SIM.spells[1064] = {name = "Chain Heal", helpful = true, icon = 2002}
+    At(1, function()                                                  -- a stranger's heal on Friend with your Chain Heal's
+        CastOn(1064, "Friend")
+        Line("SPELL_HEAL"); Line("SPELL_HEAL"); Line("SPELL_HEAL")
+        HealOn("party1", 400); HealOn("party1", 150); HealOn("party2", 200); HealOn("party3", 100)
+    end)
+    Run(2)
+    Eq(ShownOn(), "Friend Other Third", "the jumps shown, not the stranger's")
+    Eq(HealFmts(), "+%s %s | |T2002:0|t +%s %s | |T2002:0|t +%s %s", "two heals on Friend: no icon there")
+end)
+
+Test("in a raid a tick line goes to someone outside your party only when a spell of yours could tick there", function()
+    NewGame()
+    TwoFriends()
+    SIM.inRaid = true
+    SIM.instance = true
+    SIM.AddUnit("raid7", {guid = "Player-1-000R", name = "Stranger"})
+    SIM.spells[408521] = {name = "Riptide", helpful = true, icon = 2003}
+    local function Ticks() Line("SPELL_PERIODIC_HEAL"); HealOn("raid7", 80); HealOn("party1", 80) end
+    At(1, Ticks)                                                     -- your totem's on Friend, a stranger's on raid7
+    At(3, function() CastOn(408521, "Stranger"); Line("SPELL_HEAL"); HealOn("raid7", 300) end)
+    At(6, Ticks)                                                     -- your Riptide's on raid7
+    Run(7)
+    Eq(ShownOn(), "Friend Stranger Stranger", "who")
 end)
 
 ------------------------------------------------------------------------
@@ -4687,6 +4817,20 @@ Test("a rogue's poison and Blade Flurry are shown with their icons; another clas
         Eq(Count(Decisions("show"), "[nameplate2 "), rogue and 1 or 0, class .. ": Blade Flurry's")
         Eq(Count({ShownFmts()}, "|T1032:0|t"), rogue and 1 or 0, class .. ": the poison's icon")
         Eq(Count({ShownFmts()}, "|T1033:0|t"), rogue and 1 or 0, class .. ": Blade Flurry's icon")
+    end
+end)
+
+-- (1.32.1) the author's 2026-12-15 raid: Flametongue Attack shown with no icon
+Test("a shaman's Flametongue Attack with the swing has its icon; another class's fire hit there doesn't", function()
+    for _, class in ipairs({"SHAMAN", "MAGE"}) do
+        NewGame(); As(class); KnownSchools()
+        ForeverFloatingTextDB.spellSchools.Fireball = 4
+        SIM.spells[10444] = {name = "Flametongue Attack", icon = 1036}
+        At(3, function() Swing(2.60) end)
+        At(3.1, function() Line("SPELL_DAMAGE"); Hit("nameplate1", 4) end)
+        At(3.46, function() Hit("nameplate1", 1) end)
+        Run(5)
+        Eq(Count({ShownFmts()}, "|T1036:0|t"), class == "SHAMAN" and 1 or 0, class .. ": Flametongue's icon")
     end
 end)
 

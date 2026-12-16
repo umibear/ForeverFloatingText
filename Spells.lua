@@ -219,6 +219,211 @@ local HEALS = {
     [1261483] = 2, -- Thrill of Adventure
     [408120] = 1, -- Wild Growth
 }
+-- (1.32.1) How many ticks each of these has at most, counted from the cast, in those files (Riptide 1-5
+-- 2,000 times, never a 6th): a tick line on a later beat is something else's (Heals.lua's icons; the
+-- author's 2026-12-15 raid log, a Healing Stream Totem tick on Riptide's 7th beat took its icon)
+local HEAL_TICKS = {
+    [363881] = 5, -- CHUG! CHUG! CHUG! CHUG!
+    [20578] = 5, -- Cannibalize
+    [746] = 8, -- First Aid
+    [1260270] = 6, -- Rapid Regeneration
+    [8936] = 9, -- Regrowth
+    [774] = 5, -- Rejuvenation
+    [6074] = 5, -- Renew
+    [408521] = 5, -- Riptide
+    [408120] = 7, -- Wild Growth
+}
+-- (1.32.1) Ticks on others than its target: Wild Growth 1211 of 1211 in those files (Regrowth,
+-- Rejuvenation, Renew, Riptide 6 of 7000)
+local HEAL_SPREADS = {
+    [408120] = true, -- Wild Growth
+}
+-- (1.32.1) Cast at a friend or at no one 8 times or more in those files and never a heal at once (no
+-- SPELL_HEAL of its name from its caster): a heal line in its frame is another cast's (Heals.lua). Made
+-- from the files; crafts, attacks at no mob and item uses left out by hand. Those that tick are the ones
+-- HEALS lists (Rejuvenation, Renew, Wild Growth, First Aid, Mend Pet, Cannibalize); the rest never healed
+-- at all. Not Riptide: it had no heal at once in the files up to 2026-12-15, the game gave it one on
+-- 2026-12-16 (the author).
+local NO_HEAL = {
+    [552] = true, -- Abolish Disease
+    [2893] = true, -- Abolish Poison
+    [13750] = true, -- Adrenaline Rush
+    [18288] = true, -- Amplify Curse
+    [10157] = true, -- Arcane Intellect
+    [5118] = true, -- Aspect of the Cheetah
+    [14322] = true, -- Aspect of the Hawk
+    [13159] = true, -- Aspect of the Pack
+    [18247] = true, -- Baked Salmon
+    [22812] = true, -- Barkskin
+    [11551] = true, -- Battle Shout
+    [2457] = true, -- Battle Stance
+    [5487] = true, -- Bear Form
+    [18499] = true, -- Berserker Rage
+    [2458] = true, -- Berserker Stance
+    [20554] = true, -- Berserking
+    [19574] = true, -- Bestial Wrath
+    [7836] = true, -- Blackmouth Oil
+    [13877] = true, -- Blade Flurry
+    [1044] = true, -- Blessing of Freedom
+    [20217] = true, -- Blessing of Kings
+    [19838] = true, -- Blessing of Might
+    [10278] = true, -- Blessing of Protection
+    [19854] = true, -- Blessing of Wisdom
+    [1953] = true, -- Blink
+    [20572] = true, -- Blood Fury
+    [2687] = true, -- Bloodrage
+    [6499] = true, -- Boiled Clams
+    [7755] = true, -- Bristle Whisker Catfish
+    [883] = true, -- Call Pet
+    [66842] = true, -- Call of the Elements
+    [20577] = true, -- Cannibalize
+    [768] = true, -- Cat Form
+    [4987] = true, -- Cleanse
+    [3326] = true, -- Coarse Grinding Stone
+    [14177] = true, -- Cold Blood
+    [10140] = true, -- Conjure Water
+    [11730] = true, -- Create Healthstone
+    [3420] = true, -- Crippling Poison
+    [3421] = true, -- Crippling Poison II
+    [2870] = true, -- Cure Disease
+    [526] = true, -- Cure Poison
+    [9821] = true, -- Dash
+    [2837] = true, -- Deadly Poison II
+    [11357] = true, -- Deadly Poison III
+    [11358] = true, -- Deadly Poison IV
+    [12328] = true, -- Death Wish
+    [71] = true, -- Defensive Stance
+    [11735] = true, -- Demon Armor
+    [16641] = true, -- Dense Sharpening Stone
+    [10293] = true, -- Devotion Aura
+    [9634] = true, -- Dire Bear Form
+    [2641] = true, -- Dismiss Pet
+    [988] = true, -- Dispel Magic
+    [20216] = true, -- Divine Favor
+    [1020] = true, -- Divine Shield
+    [14818] = true, -- Divine Spirit
+    [11449] = true, -- Elixir of Agility
+    [17538] = true, -- Elixir of the Mongoose
+    [5277] = true, -- Evasion
+    [12051] = true, -- Evocation
+    [10942] = true, -- Fade
+    [6346] = true, -- Fear Ward
+    [11350] = true, -- Fire Shield
+    [18610] = true, -- First Aid
+    [16342] = true, -- Flametongue Weapon
+    [1238640] = true, -- Ghost Wolf
+    [25898] = true, -- Greater Blessing of Kings
+    [13361] = true, -- Greater Magic Essence
+    [11448] = true, -- Greater Mana Potion
+    [8177] = true, -- Grounding Totem
+    [10463] = true, -- Healing Stream Totem
+    [10841] = true, -- Heavy Mageweave Bandage
+    [7929] = true, -- Heavy Silk Bandage
+    [1239570] = true, -- Holy Shield
+    [10220] = true, -- Ice Armor
+    [13033] = true, -- Ice Barrier
+    [10952] = true, -- Inner Fire
+    [14751] = true, -- Inner Focus
+    [29166] = true, -- Innervate
+    [8687] = true, -- Instant Poison II
+    [8691] = true, -- Instant Poison III
+    [11341] = true, -- Instant Poison IV
+    [11343] = true, -- Instant Poison VI
+    [19577] = true, -- Intimidation
+    [15861] = true, -- Jungle Stew
+    [12975] = true, -- Last Stand
+    [25120] = true, -- Lesser Mana Oil
+    [11689] = true, -- Life Tap
+    [10432] = true, -- Lightning Shield
+    [3275] = true, -- Linen Bandage
+    [7753] = true, -- Longjaw Mud Snapper
+    [22783] = true, -- Mage Armor
+    [10840] = true, -- Mageweave Bandage
+    [10497] = true, -- Mana Spring Totem
+    [1325256] = true, -- Mana Tide Totem
+    [9885] = true, -- Mark of the Wild
+    [13544] = true, -- Mend Pet
+    [17528] = true, -- Mighty Rage
+    [17329] = true, -- Nature's Grasp
+    [16188] = true, -- Nature's Swiftness
+    [16589] = true, -- Noggenfogger Elixir
+    [8166] = true, -- Poison Cleansing Totem
+    [10060] = true, -- Power Infusion
+    [10937] = true, -- Power Word: Fortitude
+    [10901] = true, -- Power Word: Shield
+    [14185] = true, -- Preparation
+    [9913] = true, -- Prowl
+    [438273] = true, -- PvP Trinket
+    [425336] = true, -- Rage of the Farseer
+    [3045] = true, -- Rapid Fire
+    [1719] = true, -- Recklessness
+    [9841] = true, -- Rejuvenation
+    [2782] = true, -- Remove Curse
+    [475] = true, -- Remove Lesser Curse
+    [10929] = true, -- Renew
+    [10058] = true, -- Replenish Mana
+    [17531] = true, -- Restore Mana
+    [20230] = true, -- Retaliation
+    [10301] = true, -- Retribution Aura
+    [25780] = true, -- Righteous Fury
+    [3320] = true, -- Rough Grinding Stone
+    [2660] = true, -- Rough Sharpening Stone
+    [25804] = true, -- Rumsey Rum Black Label
+    [20422] = true, -- Seal of Fury
+    [20164] = true, -- Seal of Justice
+    [20293] = true, -- Seal of Righteousness
+    [20357] = true, -- Seal of Wisdom
+    [20308] = true, -- Seal of the Crusader
+    [1291103] = true, -- Serenity
+    [15473] = true, -- Shadowform
+    [16138] = true, -- Sharpen Blade V
+    [1299026] = true, -- Shatter Curse
+    [2565] = true, -- Shield Block
+    [871] = true, -- Shield Wall
+    [7928] = true, -- Silk Bandage
+    [9920] = true, -- Solid Grinding Stone
+    [3400] = true, -- Soothing Turtle Bisque
+    [21175] = true, -- Spider Sausage
+    [18238] = true, -- Spotted Yellowtail
+    [8696] = true, -- Sprint
+    [1787] = true, -- Stealth
+    [17551] = true, -- Stonescale Oil
+    [10408] = true, -- Stoneskin Totem
+    [10442] = true, -- Strength of Earth Totem
+    [23161] = true, -- Summon Dreadsteed
+    [5784] = true, -- Summon Felsteed
+    [1296534] = true, -- Summon Forsaken Charger
+    [1279399] = true, -- Summon Warhorse
+    [12292] = true, -- Sweeping Strikes
+    [1311015] = true, -- Templar's Bulwark
+    [9910] = true, -- Thorns
+    [437009] = true, -- Totemic Call
+    [36936] = true, -- Totemic Recall
+    [19883] = true, -- Track Humanoids
+    [783] = true, -- Travel Form
+    [8143] = true, -- Tremor Totem
+    [20906] = true, -- Trueshot Aura
+    [1857] = true, -- Vanish
+    [408510] = true, -- Water Shield
+    [546] = true, -- Water Walking
+    [1238215] = true, -- Wild Growth
+    [7744] = true, -- Will of the Forsaken
+    [10614] = true, -- Windfury Totem
+    [16362] = true, -- Windfury Weapon
+    [17038] = true, -- Winterfall Firewater
+}
+-- (1.32.1) Totems whose ticks heal your group ("heals"), and the casts that put them away ("ends"): in the
+-- files a Healing Stream Totem's ticks stopped at your Totemic Recall, Mana Tide or Poison Cleansing
+-- Totem, or your next Healing Stream Totem; Mana Spring Totem is a water totem too, one at a time (never
+-- cast while one ticked there). Its ticks come every 2 s, but their moment moves in a
+-- totem's life (by 0.5-0.9 s in most of those files' 38 totems), so no beat is kept.
+local HEAL_TOTEMS = {
+    [10463] = "heals", -- Healing Stream Totem
+    [36936] = "ends", -- Totemic Recall
+    [1325256] = "ends", -- Mana Tide Totem
+    [8166] = "ends", -- Poison Cleansing Totem
+    [10497] = "ends", -- Mana Spring Totem
+}
 -- Totems that pulse: {school, seconds between pulses, counted from the cast}. All 5239 hits of Magma
 -- Totem in those files came so.
 local PULSES = {
@@ -284,19 +489,25 @@ local STRIKES = {
 
 -- Names are asked once; one the game doesn't have yet is asked again, at most once a second
 local byName, noDamage = {}, {}
+local healTicks, noHeal, healTotems, healSpreads = {}, {}, {}, {} -- (1.32.1) by name, from HEAL_TICKS, NO_HEAL, HEAL_TOTEMS, HEAL_SPREADS
 local toAsk, askedAt
+local moreToAsk -- (1.32.1) {id, into, value} not named yet
 local function Ask()
     local now = GetTime()
-    if askedAt and (not toAsk or now - askedAt < 1) then return end
+    if askedAt and ((not toAsk and not moreToAsk) or now - askedAt < 1) then return end
     askedAt = now
-    if not toAsk then
-        toAsk = {}
+    if not toAsk and not moreToAsk then
+        toAsk, moreToAsk = {}, {}
         for id, f in pairs(FACTS) do toAsk[id] = f end
         for id, f in pairs(HEALS) do toAsk[id] = f end
         for id, f in pairs(PULSES) do toAsk[id] = {pulse = f} end
         for id in pairs(NO_DAMAGE) do toAsk[id] = false end
+        for id, n in pairs(HEAL_TICKS) do moreToAsk[#moreToAsk + 1] = {id, healTicks, n} end
+        for id in pairs(NO_HEAL) do moreToAsk[#moreToAsk + 1] = {id, noHeal, true} end
+        for id, v in pairs(HEAL_TOTEMS) do moreToAsk[#moreToAsk + 1] = {id, healTotems, v} end
+        for id in pairs(HEAL_SPREADS) do moreToAsk[#moreToAsk + 1] = {id, healSpreads, true} end
     end
-    for id, f in pairs(toAsk) do
+    for id, f in pairs(toAsk or {}) do
         local ok, name = pcall(C_Spell.GetSpellName, id)
         name = ok and ns.Plain(name)
         if type(name) == "string" and name ~= "" then
@@ -304,7 +515,36 @@ local function Ask()
             toAsk[id] = nil
         end
     end
-    if next(toAsk) == nil then toAsk = nil end
+    if toAsk and next(toAsk) == nil then toAsk = nil end
+    for i = #(moreToAsk or {}), 1, -1 do
+        local m = moreToAsk[i]
+        local ok, name = pcall(C_Spell.GetSpellName, m[1])
+        name = ok and ns.Plain(name)
+        if type(name) == "string" and name ~= "" then
+            m[2][name] = m[3]
+            table.remove(moreToAsk, i)
+        end
+    end
+    if moreToAsk and #moreToAsk == 0 then moreToAsk = nil end
+end
+
+-- (1.32.1) For Heals.lua's icons, by the spell's name: a spell that never heals at once (NO_HEAL), how many
+-- ticks it has at most (HEAL_TICKS, nil when not listed), a totem that heals or one that ends it (HEAL_TOTEMS)
+function FFT.NoHeal(name)
+    if noHeal[name] == nil then Ask() end
+    return noHeal[name] == true
+end
+function FFT.HealTicks(name)
+    if healTicks[name] == nil then Ask() end
+    return healTicks[name]
+end
+function FFT.HealTotem(name)
+    if healTotems[name] == nil then Ask() end
+    return healTotems[name]
+end
+function FFT.HealSpreads(name)
+    if healSpreads[name] == nil then Ask() end
+    return healSpreads[name] == true
 end
 
 function FFT.NoDamage(name)
