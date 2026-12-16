@@ -2372,7 +2372,12 @@ local function MatchRest(plate, hit, now)
     -- (1.21.0, setting fallbackV2) only what the Combat Log taught for sure: see "What the Combat
     -- Log teaches for when it's gone"
     local v2 = db.fallbackV2
-    if v2 and not hit.miss and school and school ~= 1 then
+    -- (1.32.2) not in a raid or battleground: there someone's fire, holy or nature hit lands just
+    -- after nearly every swing of yours. The author's 2026-12-06 AV recording, a 40-player boss with
+    -- no Combat Log lines for 2 minutes (1233578-1233718): 2 of his procs shown and 14 strangers'
+    -- hits (Flame Shock, Consecration, Serpent Sting, Seals); off in a raid, replayed with the game's
+    -- files: 13 fewer strangers' hits shown, 1 fewer of his
+    if v2 and not hit.miss and school and school ~= 1 and not IsInRaid() then
         local sw, dt = ProcSwingFor(plate, school, now, hit)
         if sw then
             sw.procUsed = true

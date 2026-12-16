@@ -1001,12 +1001,93 @@ Test("heal icons: Healing Stream Totem's ticks on your party while it is out, wh
     At(6.5, function() Tick("party1") end)                                -- the totem's, off Riptide's beat
     At(7, function() Tick("party1") end)                                  -- Riptide's
     At(10, function() Tick("party1") end)                                 -- Riptide's
-    At(10.1, function() Tick("party1") end)                               -- the totem's or Riptide's: can't be told
+    At(10.05, function() Tick("party1") end)                              -- the totem's or Riptide's: can't be told
+    -- (1.32.2) inside an instance 0.15 s after Riptide's beat is the totem's (Riptide keeps within 0.02 s)
+    At(10.15, function() Tick("party1") end)
     At(12, function() CastOn(36936, nil) end)
     At(12.5, function() Tick("party2") end)                               -- the totem is away
     Run(14)
     local H, R, N = "|T2010:0|t +%s %s", "|T2003:0|t +%s %s", "+%s %s"
-    Eq(HealFmts(), table.concat({H, R, H, H, R, R, N, N}, " | "), "icons")
+    Eq(HealFmts(), table.concat({H, R, H, H, R, R, N, H, N}, " | "), "icons")
+end)
+
+-- (1.32.2) the author's 2026-12-16 dungeon: Riptide ticked in its cast's own frame (49 of 49 casts), and
+-- 27 of those ticks were shown with the totem's icon
+Test("heal icons: a tick in its cast's own frame is Riptide's (it ticks at its cast); one in another HoT's cast frame has no icon", function()
+    NewGame()
+    TwoFriends()
+    SIM.instance = true
+    SIM.spells[10463] = {name = "Healing Stream Totem", icon = 2010}
+    SIM.spells[408521] = {name = "Riptide", helpful = true, icon = 2003}
+    SIM.spells[774] = {name = "Rejuvenation", helpful = true, icon = 2004}
+    local function Tick(unit) Line("SPELL_PERIODIC_HEAL"); HealOn(unit, 80) end
+    At(1, function() CastOn(10463, nil) end)
+    At(2, function() CastOn(408521, "Friend"); Tick("party1") end)      -- Riptide's, at its cast
+    At(5, function() Tick("party1") end)                                -- Riptide's
+    At(6, function() CastOn(774, "Other"); Tick("party2") end)          -- the totem's, or Rejuvenation's if it ever did
+    At(7.5, function() Tick("party2") end)                              -- the totem's
+    Run(9)
+    local H, R, N = "|T2010:0|t +%s %s", "|T2003:0|t +%s %s", "+%s %s"
+    Eq(HealFmts(), table.concat({R, R, N, H}, " | "), "icons")
+end)
+
+-- (1.32.2) the author's 2026-12-12 dungeon (a Drink before the pull) and 2026-12-15 raid ("(DNT) Bounce",
+-- cast by the game with no UNIT_SPELLCAST_SENT): each kept the totem's ticks from their icon for 30 s
+Test("heal icons: a Drink cast on no one, or a spell the game cast itself, doesn't keep the totem's ticks from its icon", function()
+    NewGame()
+    TwoFriends()
+    SIM.instance = true
+    SIM.spells[10463] = {name = "Healing Stream Totem", icon = 2010}
+    SIM.spells[430] = {name = "Drink", helpful = true, icon = 2013}
+    SIM.spells[1295324] = {name = "(DNT) Bounce", helpful = true, icon = 2014}
+    local function Tick(unit) Line("SPELL_PERIODIC_HEAL"); HealOn(unit, 80) end
+    At(1, function() CastOn(10463, nil) end)
+    At(1.5, function() CastOn(430, "") end)                                       -- on no one
+    At(2, function() SIM.Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-3-0-0-1295324-99", 1295324) end)
+    At(2.7, function() Tick("party1") end)                                         -- the totem's
+    At(4.7, function() Tick("party2") end)                                         -- the totem's
+    At(6.7, function() Tick("player") end)                                         -- on you: the Drink could be it
+    Run(8)
+    Eq(HealFmts(), table.concat({"|T2010:0|t +%s %s", "|T2010:0|t +%s %s", "+%s"}, " | "), "icons")
+end)
+
+-- (1.32.2) the author's 2026-12-06 AV recording: with no Combat Log lines, the fallback took a
+-- stranger's fire, holy or nature hit just after his swing for his weapon's proc
+Test("with no Combat Log lines, a fire hit just after your swing is your proc in a party, not in a raid", function()
+    local function Play(raid)
+        NewGame()
+        SIM.inGroup = true
+        SIM.inRaid = raid
+        ForeverFloatingTextDB.swingProcs = {[4] = {0.10, 0.10, 0.10, 0.11, 0.11}}  -- learned before
+        At(0.5, function() SIM.clogOn = false end)
+        At(1, function() SIM.Fire("PLAYER_SWING", 3.30, 0) end)
+        At(1.10, function() Hit("nameplate1", 4) end)
+        Run(3)
+        return #Decisions("show .-your swing's proc")
+    end
+    Eq(Play(false), 1, "in a party: your proc")
+    Eq(Play(true), 0, "in a raid: not")
+end)
+
+-- (1.32.2) the author's 2026-12-15 raid: a Lesser Healing Wave whose heal line came in a crowd (two
+-- heals, one line: not told) counted as a spell that might tick for 30 s
+Test("heal icons: a heal that only heals at once (Lesser Healing Wave), its line not told, doesn't keep the totem's ticks from its icon", function()
+    NewGame()
+    TwoFriends()
+    SIM.instance = true
+    SIM.spells[10463] = {name = "Healing Stream Totem", icon = 2010}
+    SIM.spells[8008] = {name = "Lesser Healing Wave", helpful = true, icon = 2015}
+    SIM.spells[2000] = {name = "Some Heal", helpful = true, icon = 2016}   -- a heal the addon knows nothing of
+    local function Tick(unit) Line("SPELL_PERIODIC_HEAL"); HealOn(unit, 80) end
+    At(1, function() CastOn(10463, nil) end)
+    At(2, function() CastOn(8008, "Friend"); Line("SPELL_HEAL"); HealOn("party1", 500); HealOn("party1", 300) end)
+    At(3, function() CastOn(2000, "Other"); Line("SPELL_HEAL"); HealOn("party2", 500); HealOn("party2", 300) end)
+    At(4.7, function() Tick("party1") end)                                -- the totem's
+    At(6.7, function() Tick("party2") end)                                -- Some Heal could tick: none
+    Run(8)
+    local out = {}
+    for _, s in ipairs(Shown("damage")) do if s.fmt:find("2010") then out[#out + 1] = s.args[2] end end
+    Eq(table.concat(out, " "), "Friend", "the totem's icon on the tick after Lesser Healing Wave only")
 end)
 
 -- the author's 2026-12-15 raid, 104375.102: Chain Heal's three lines, the totem's two 0.01 s later, five heals

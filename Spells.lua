@@ -233,10 +233,41 @@ local HEAL_TICKS = {
     [408521] = 5, -- Riptide
     [408120] = 7, -- Wild Growth
 }
+-- (1.32.2) Ticks once in its cast's own frame too, before its beats (a tick there isn't counted in
+-- HEAL_TICKS): Riptide 49 of 49 casts in the author's 2026-12-16 dungeon file, its first day; none of
+-- 377 in the files before. Heals.lua gives that tick the spell's icon; before, 27 of them were shown
+-- with the Healing Stream Totem's.
+local TICK_AT_CAST = {
+    [408521] = true, -- Riptide
+}
 -- (1.32.1) Ticks on others than its target: Wild Growth 1211 of 1211 in those files (Regrowth,
 -- Rejuvenation, Renew, Riptide 6 of 7000)
 local HEAL_SPREADS = {
     [408120] = true, -- Wild Growth
+}
+-- (1.32.2) Cast at a friend or yourself and only ever a heal at once in those files (SPELL_HEAL of its
+-- name 8 times or more, never a SPELL_PERIODIC_HEAL of it): never a tick's spell (Heals.lua). Before,
+-- a Lesser Healing Wave or Healing Wave whose own line wasn't told in a crowded moment counted as
+-- "a period not known" for 30 s and kept the totem's ticks on its target from their icon.
+local NO_TICK = {
+    [2061] = true, -- Flash Heal
+    [19942] = true, -- Flash of Light
+    [22842] = true, -- Frenzied Regeneration (its heals come as SPELL_HEAL)
+    [2060] = true, -- Greater Heal
+    [2055] = true, -- Heal
+    [2024] = true, -- Healing Potion
+    [5185] = true, -- Healing Touch
+    [959] = true, -- Healing Wave
+    [1026] = true, -- Holy Light
+    [27801] = true, -- Holy Nova
+    [20930] = true, -- Holy Shock
+    [10310] = true, -- Lay on Hands
+    [2050] = true, -- Lesser Heal
+    [8008] = true, -- Lesser Healing Wave
+    [402289] = true, -- Penance
+    [996] = true, -- Prayer of Healing
+    [1240827] = true, -- Prayer of Mending (its jumps come as SPELL_HEAL)
+    [18562] = true, -- Swiftmend
 }
 -- (1.32.1) Cast at a friend or at no one 8 times or more in those files and never a heal at once (no
 -- SPELL_HEAL of its name from its caster): a heal line in its frame is another cast's (Heals.lua). Made
@@ -490,6 +521,7 @@ local STRIKES = {
 -- Names are asked once; one the game doesn't have yet is asked again, at most once a second
 local byName, noDamage = {}, {}
 local healTicks, noHeal, healTotems, healSpreads = {}, {}, {}, {} -- (1.32.1) by name, from HEAL_TICKS, NO_HEAL, HEAL_TOTEMS, HEAL_SPREADS
+local noTick, tickAtCast = {}, {} -- (1.32.2) by name, from NO_TICK and TICK_AT_CAST
 local toAsk, askedAt
 local moreToAsk -- (1.32.1) {id, into, value} not named yet
 local function Ask()
@@ -506,6 +538,8 @@ local function Ask()
         for id in pairs(NO_HEAL) do moreToAsk[#moreToAsk + 1] = {id, noHeal, true} end
         for id, v in pairs(HEAL_TOTEMS) do moreToAsk[#moreToAsk + 1] = {id, healTotems, v} end
         for id in pairs(HEAL_SPREADS) do moreToAsk[#moreToAsk + 1] = {id, healSpreads, true} end
+        for id in pairs(NO_TICK) do moreToAsk[#moreToAsk + 1] = {id, noTick, true} end
+        for id in pairs(TICK_AT_CAST) do moreToAsk[#moreToAsk + 1] = {id, tickAtCast, true} end
     end
     for id, f in pairs(toAsk or {}) do
         local ok, name = pcall(C_Spell.GetSpellName, id)
@@ -545,6 +579,16 @@ end
 function FFT.HealSpreads(name)
     if healSpreads[name] == nil then Ask() end
     return healSpreads[name] == true
+end
+-- (1.32.2) a heal that only ever heals at once (NO_TICK)
+function FFT.NoTick(name)
+    if noTick[name] == nil then Ask() end
+    return noTick[name] == true
+end
+-- (1.32.2) a heal over time that ticks in its cast's frame too (TICK_AT_CAST)
+function FFT.TickAtCast(name)
+    if tickAtCast[name] == nil then Ask() end
+    return tickAtCast[name] == true
 end
 
 function FFT.NoDamage(name)

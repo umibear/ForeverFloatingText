@@ -336,19 +336,34 @@ end
 -- line's), up to its last tick; or any such cast whose period
 -- isn't known, that didn't heal at once and isn't one that never heals (Spells.lua NO_HEAL: there a
 -- Water Shield on you or a Nature's Swiftness kept your totem's ticks from their icon for 30 s).
+-- (1.32.2) Near its beat inside an instance is HotBeat()'s 0.035 s, not the open world's 0.12: the
+-- game's files keep Riptide within 0.02 s there. Of the casts whose period isn't known, not one cast
+-- on no one (a Drink, Food, a mana biscuit: they work on you alone) unless the tick is on you, and not
+-- one the game cast itself (no UNIT_SPELLCAST_SENT: the author's 2026-12-15 raid, "(DNT) Bounce"
+-- every few seconds, none of it in the game's file). And never a heal that only ever heals at once
+-- (Spells.lua NO_TICK), its own line told or not: a Lesser Healing Wave in a crowd counted as "period
+-- not known" for 30 s. Replayed, the author's three healer recordings against the game's files:
+-- totem ticks with their icon 2,349 -> 2,861 of about 2,930, none wrong; in the raid 11 fewer heals
+-- not his shown (42 -> 31) and 7 more of his.
+-- (1.32.2) And a cast in the tick's own frame or just before it, of any spell that ticks: Riptide
+-- ticks at its cast from 2026-12-16 (Spells.lua TICK_AT_CAST), and its cast was left out (only casts
+-- before the line counted), so 27 of those ticks were shown with the totem's icon in the author's
+-- dungeon that day.
 local function CouldTick(guid, at)
     local tickers = db().healTickers or {}
     local seen = {}
     for i = #iconCasts, 1, -1 do
         local c = iconCasts[i]
-        if (c.guid == nil or c.guid == guid or (FFT.HealSpreads and FFT.HealSpreads(c.name))) and c.t < at
+        if (c.guid == nil or c.guid == guid or (FFT.HealSpreads and FFT.HealSpreads(c.name))) and c.t <= at
             and at - c.t <= ICON_HOT_WINDOW and not seen[c.name] and not Cured(c)
-            and not (FFT.HealTotem and FFT.HealTotem(c.name)) then
+            and not (FFT.HealTotem and FFT.HealTotem(c.name)) and not (FFT.NoTick and FFT.NoTick(c.name)) then
             seen[c.name] = true
             local p = tickers[c.name]
             if p then
-                if SpellBeat(c.name, at - c.t, p, HOT_LEARN + (FFT.CLOG_WINDOW or 0.06)) then return true end
-            elseif not c.direct and not c.chain and not (FFT.NoHeal and FFT.NoHeal(c.name)) then
+                local tol = HotBeat() + (FFT.CLOG_WINDOW or 0.06)
+                if at - c.t <= tol or SpellBeat(c.name, at - c.t, p, tol) then return true end
+            elseif not c.direct and not c.chain and not (FFT.NoHeal and FFT.NoHeal(c.name))
+                and not c.triggered and (not c.area or guid == PlayerGuid()) then
                 return true
             end
         end
@@ -386,13 +401,15 @@ local function HealIcon(h, lineAt, kind)
     if not h.guid then return end
     local tickers = db().healTickers or {}
     db().healTickers = tickers
-    -- the newest cast of each spell on this unit
+    -- the newest cast of each spell on this unit; (1.32.2) not one that only heals at once (NO_TICK):
+    -- one whose line wasn't told in a crowd voted for a period as if it ticked; (1.32.2) a cast in the
+    -- line's own frame too (TICK_AT_CAST, below)
     local newest, names = {}, 0
     for i = #iconCasts, 1, -1 do
         local c = iconCasts[i]
-        if c.guid == h.guid and c.t < lineAt and lineAt - c.t <= ICON_HOT_WINDOW
+        if c.guid == h.guid and c.t <= lineAt and lineAt - c.t <= ICON_HOT_WINDOW
             and (not c.direct or tickers[c.name]) and not Cured(c) and not newest[c.name]
-            and not (FFT.HealTotem and FFT.HealTotem(c.name)) then
+            and not (FFT.HealTotem and FFT.HealTotem(c.name)) and not (FFT.NoTick and FFT.NoTick(c.name)) then
             newest[c.name] = c
             names = names + 1
         end
@@ -411,7 +428,14 @@ local function HealIcon(h, lineAt, kind)
     local fit, beat, dev, dev2
     local tol = HotBeat()
     for name, c in pairs(newest) do
-        local k = tickers[name] and SpellBeat(name, lineAt - c.t, tickers[name], tol)
+        -- (1.32.2) beat 0: the tick in its cast's own frame, of a spell that has one (Spells.lua
+        -- TICK_AT_CAST: Riptide from 2026-12-16, 49 of 49 casts that day, the line in the cast's frame)
+        local k
+        if tickers[name] and InFrame(c.t, lineAt) then
+            k = FFT.TickAtCast and FFT.TickAtCast(name) and 0 or nil
+        else
+            k = tickers[name] and SpellBeat(name, lineAt - c.t, tickers[name], tol)
+        end
         if k then
             local d = math.abs(lineAt - c.t - k * tickers[name])
             if not dev or d < dev then fit, beat, dev, dev2 = c, k, d, dev elseif not dev2 or d < dev2 then dev2 = d end
@@ -475,7 +499,8 @@ function FFT:OnPlayerCast(castGUID, spellID)
     -- nil/false = target unknown: direct heals still count on anyone, ticks can't be followed.
     local area = (targetName == "")
 
-    local c = {t = now, name = name, guid = guid, area = area,
+    -- (1.32.2) triggered: no UNIT_SPELLCAST_SENT came for it (a cast the game made, not one you sent)
+    local c = {t = now, name = name, guid = guid, area = area, triggered = targetName == nil,
         chain = (name == ChainHealName()), spell = spellID}
     casts[#casts + 1] = c
     while casts[1] and now - casts[1].t > 5 do table.remove(casts, 1) end
