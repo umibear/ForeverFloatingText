@@ -50,6 +50,10 @@ local CLASSES = {
     MAGE = {
         {412545, school = 4}, -- Ignite: a direct line every 2 s after a critical strike
     },
+    -- (1.32.3) the author's 2026-12-23 log with the game's file: 3 casts, 9 hits, the 6 on other mobs without an icon
+    DRUID = {
+        {769, school = 1, with = 769}, -- Swipe's other mobs, in its cast's frame
+    },
     -- (1.32.1) Windfury Weapon's attacks have their own rule (Core.lua FFT.WF_WEAPON)
     SHAMAN = {
         {10444, 16368, school = 4, strike = true}, -- Flametongue Weapon's attack: 82 of 83 within 0.15 s of the swing

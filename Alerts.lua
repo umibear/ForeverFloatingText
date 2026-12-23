@@ -105,7 +105,7 @@ end
 -- whole addedAuras / removedAuraInstanceIDs is secret: only "something was added / removed" is
 -- known, in the cast's frame. So out of combat the addon learns, per spell of yours, which buff its
 -- cast adds and which it removes (one cast in the frame; with several, Call of the Elements', the
--- cast whose name starts with the buff's), kept in ForeverFloatingTextDB.auraCasts by the spell's
+-- cast whose name starts with the buff's), kept in ForeverFloatingTextCharDB.auraCasts by the spell's
 -- name (1.31.4; by ID before, see Learned). In combat, a
 -- hidden add in your cast's frame (up to 0.15 s) shows the buff that cast was learned to add; a
 -- hidden removal there fades the learned ones that are up. Nothing learned: nothing shown. A buff
@@ -169,12 +169,12 @@ local function Learned(cast, create)
     local db = FFT.db
     local key = cast and (type(cast.name) == "string" and cast.name or cast.id)
     if not db or not key then return nil end
-    if db.auraCasts and not converted then ConvertByName(db.auraCasts) end
+    if FFT.learned.auraCasts and not converted then ConvertByName(FFT.learned.auraCasts) end
     if create then
-        db.auraCasts = db.auraCasts or {}
-        db.auraCasts[key] = db.auraCasts[key] or {removes = {}}
+        FFT.learned.auraCasts = FFT.learned.auraCasts or {}
+        FFT.learned.auraCasts[key] = FFT.learned.auraCasts[key] or {removes = {}}
     end
-    return db.auraCasts and db.auraCasts[key]
+    return FFT.learned.auraCasts and FFT.learned.auraCasts[key]
 end
 
 -- (1.31.16) What a cast removes was learned from one sighting of any buff of yours going within
@@ -191,7 +191,7 @@ local function Given()
     if given then return given end
     given = {}
     Learned({name = ""}) -- old entries by spell ID move to their name first (ConvertByName)
-    local saved = FFT.db and FFT.db.auraCasts
+    local saved = FFT.db and FFT.learned.auraCasts
     for _, l in pairs(saved or {}) do
         if type(l) == "table" and type(l.gives) == "string" then given[l.gives] = true end
     end
@@ -205,6 +205,7 @@ local function Given()
     end
     return given
 end
+function FFT.ForgetGiven() given = nil end -- (1.32.3) /fft forget
 local function Removes(seen) return type(seen) == "number" and seen >= REMOVE_SEEN end
 
 -- the one cast in the frame that the buff belongs to
@@ -628,11 +629,11 @@ end
 -- its end makes "not active" come up to 1.5 s late; and with no dodge, parry or block of yours from
 -- the cast until 1 s after (the feed's at once, UNIT_COMBAT's up to 0.8 s late), as those may reset
 -- it. A new length needs two clean readings within 0.15 s of each other (one could be a reset not
--- seen); kept in ForeverFloatingTextDB.ssCooldown. 6.0 until then, the length before the patch.
+-- seen); kept in ForeverFloatingTextCharDB.ssCooldown. 6.0 until then, the length before the patch.
 local STORMSTRIKE = "Stormstrike"
 local SS_RESET_AFTER = 1.6   -- after its own global cooldown
 local SS = {avoidAt = -100, CLEAN_AFTER = 1.0, AGREE = 0.15, START = 6.0}
-function SS.Cooldown() return (FFT.db and FFT.db.ssCooldown) or SS.START end
+function SS.Cooldown() return (FFT.db and FFT.learned.ssCooldown) or SS.START end
 function SS.Before() return SS.Cooldown() - 0.2 end  -- before its cooldown ends on its own
 function SS.GcdSure() return SS.Cooldown() - 1.8 end -- "on the GCD" before this: its own would outlast a 1.5 s GCD
 function SS.Learn(took)
@@ -640,9 +641,9 @@ function SS.Learn(took)
     if not db or took < SS_RESET_AFTER then return end
     if math.abs(took - SS.Cooldown()) <= SS.AGREE then SS.pending = nil; return end
     if SS.pending and math.abs(took - SS.pending) <= SS.AGREE then
-        db.ssCooldown = (took + SS.pending) / 2
+        FFT.learned.ssCooldown = (took + SS.pending) / 2
         SS.pending = nil
-        Log("Stormstrike's cooldown: %.2f s (two clean readings)", db.ssCooldown)
+        Log("Stormstrike's cooldown: %.2f s (two clean readings)", FFT.learned.ssCooldown)
     else
         SS.pending = took
         Log("Stormstrike's cooldown read %.2f s (kept %.2f until another agrees)", took, SS.Cooldown())

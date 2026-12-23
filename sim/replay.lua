@@ -85,7 +85,7 @@ end
 local ids, nextId = {}, 900000
 -- (1.31.63) Chain Heal is known by the name of its rank 1, 1064 (Heals.lua); the recording says "chain"
 SIM.spells[1064] = SIM.spells[1064] or {name = "Chain Heal", helpful = true}
-SIM.spells[5176] = SIM.spells[5176] or {name = "Wrath", harmful = true} -- asked by name at login (CleanLearned)
+SIM.spells[5176] = SIM.spells[5176] or {name = "Wrath", harmful = true} -- a druid's, by name in the recordings
 -- (1.31.70) the spells Spells.lua asks for by id: their names are in its comments
 SIM.spells[3599] = SIM.spells[3599] or {name = "Searing Totem"}
 -- (1.31.71) and Classes.lua's that aren't among them
@@ -101,6 +101,12 @@ local function SpellId(name, id, harmful, helpful)
     if id then
         SIM.spells[id] = SIM.spells[id] or {name = name, harmful = harmful, helpful = helpful}
         return id
+    end
+    -- (1.32.3) the id the game gave it, where one matters: two spells of one name (a weapon's Rend)
+    local own = env.REPLAY_IDS and env.REPLAY_IDS[name]
+    if own then
+        SIM.spells[own] = {name = name, harmful = harmful, helpful = helpful}
+        return own
     end
     if not ids[name] then
         nextId = nextId + 1
@@ -150,13 +156,27 @@ local function PlateGoes(unit)
     if SIM.target == unit then SIM.units.gone, SIM.target = u, "gone" end
 end
 
--- The game knows your spells at login; here a spell was only added when its cast replayed, so
--- CleanLearned took every learned spell for "not an attack" and removed its school and DoT rhythm
--- before the replay began. The author's 2026-11-13 10:28 dungeon log: "Lightning Bolt" lost its
--- school, and all 31 instant Lightning Bolts the game showed ("while your Lightning Bolt was on its
--- way") were dropped in the replay, their lines then read as Windfury procs.
+-- (1.32.3) What was learned comes with the recording; in one from before then it is in the settings' table,
+-- where every login first put right what older versions had learned wrongly.
+ForeverFloatingTextCharDB = (env.ForeverFloatingTextLog or {}).learned
+if not ForeverFloatingTextCharDB then
+    local old, own = ForeverFloatingTextDB, {}
+    for _, key in ipairs(FFT.LEARNED) do own[key] = old[key] end
+    local version = own.learnVersion or 0
+    if version < 2 then own.dotPeriods = nil end
+    if version < 3 then own.healTickers = nil end
+    if version < 4 and REPLAY_CLASS == "DRUID" then
+        for name, school in pairs(own.spellSchools or {}) do
+            if school == 8 and name ~= "Wrath" then own.spellSchools[name] = nil end
+        end
+    end
+    ForeverFloatingTextCharDB = own
+end
+-- The game knows your spells at login; here a spell was only added when its cast replayed. The author's
+-- 2026-11-13 10:28 dungeon log: "Lightning Bolt" was unknown, and all 31 instant ones the game showed ("while
+-- your Lightning Bolt was on its way") were dropped in the replay, their lines then read as Windfury procs.
 for _, key in ipairs({"spellSchools", "dotPeriods"}) do
-    for name in pairs(ForeverFloatingTextDB[key] or {}) do
+    for name in pairs(ForeverFloatingTextCharDB[key] or {}) do
         if type(name) == "string" then SpellId(name, nil, true, false) end
     end
 end

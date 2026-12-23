@@ -13,6 +13,15 @@ local FFT = ns.FFT
 -- id = {school (a mask: 1 physical, 2 holy, 4 fire, 8 nature, 16 frost, 32 shadow, 64 arcane),
 --       seconds between ticks, ticks at most, seconds its ticks can start late: Serpent Sting's count from
 --       the arrow's landing, 0.3-1.1 s after the cast (1.31.71); the others' from the cast}
+-- class: only that class's flies so; the others' spell of the name is an item's, there at once (1.32.3)
+-- ground, lasts: besides its own hit it burns the ground, a hit every so many seconds for that long (1.32.3)
+-- (1.32.3) From the game's files up to 2026-12-23 too: Bane of Havoc, Blood Sacrifice, Incinerate, Power
+-- Overwhelming, Shadowburn, and
+--   Death Mark: one tick, 127 of 128 of them 6 s after its cast, never a direct hit
+--   Fireball's burn: 632 of 634 ticks 2 s apart; it and Pyroblast flew 0.2 to 1.5 s
+--   Flamestrike's ground: 838 hits, at 2, 4, 6 and 8 s after its cast
+--   Hellfire: 1932 hits, one a second; 1259 of one warlock's 1319 were dropped, as fire wasn't known to be the warlock's
+-- (A row's comment is the spell's name alone: the replays read it.)
 -- Not a wand's Shoot (1.31.71): the files call it physical, its damage is the wand's own school.
 local FACTS = {
     [20900] = {1}, -- Aimed Shot
@@ -26,10 +35,12 @@ local FACTS = {
     [75] = {1}, -- Auto Shot
     [11281] = {1}, -- Backstab
     [6217] = {32, 2, 12}, -- Bane of Agony
+    [1243339] = {32}, -- Bane of Havoc
     [1306816] = {1, 2, 7}, -- Bigger Rock to the Face
     [1230700] = {1}, -- Blade Flurry
     [13020] = {4}, -- Blast Wave
     [1279949] = {16}, -- Blizzard
+    [1294645] = {32, 2, 3}, -- Blood Sacrifice
     [1299943] = {1}, -- Blood Siphon
     [23894] = {1}, -- Bloodthirst
     [17148] = {1}, -- Brain Hacker
@@ -44,7 +55,7 @@ local FACTS = {
     [1292675] = {32}, -- Cursed Murloc Eye
     [11354] = {8, 3, 3}, -- Deadly Poison IV
     [6789] = {32}, -- Death Coil
-    [1325758] = {1}, -- Death Mark
+    [1325758] = {1, 6, 1}, -- Death Mark
     [412613] = {1}, -- Deep Wound
     [23063] = {4}, -- Dense Dynamite
     [19277] = {32, 3, 8}, -- Devouring Plague
@@ -65,10 +76,10 @@ local FACTS = {
     [8412] = {4}, -- Fire Blast
     [408426] = {4}, -- Fire Nova
     [11351] = {4}, -- Fire Shield
-    [10150] = {4}, -- Fireball
+    [10150] = {4, 2, 4, 1.6, class = "MAGE"}, -- Fireball
     [27655] = {4}, -- Flame Lash
     [8053] = {4, 3, 6}, -- Flame Shock
-    [8423] = {4}, -- Flamestrike
+    [8423] = {4, ground = 2, lasts = 8.5}, -- Flamestrike
     [10444] = {4}, -- Flametongue Attack
     [29639] = {4}, -- Flaming Cannonball
     [1302247] = {64}, -- Force Imbued
@@ -88,6 +99,7 @@ local FACTS = {
     [1715] = {1}, -- Hamstring
     [3700] = {32, 1, 10}, -- Health Funnel
     [4062] = {4}, -- Heavy Dynamite
+    [11684] = {4}, -- Hellfire
     [16511] = {1}, -- Hemorrhage
     [78] = {1}, -- Heroic Strike
     [12543] = {4}, -- Hi-Explosive Bomb
@@ -103,6 +115,7 @@ local FACTS = {
     [412545] = {4}, -- Ignite
     [2941] = {4, 3, 5}, -- Immolate
     [14298] = {4, 3, 5}, -- Immolation Trap
+    [1293813] = {4}, -- Incinerate
     [24977] = {8, 2, 7}, -- Insect Swarm
     [8685] = {8}, -- Instant Poison II
     [8689] = {8}, -- Instant Poison III
@@ -135,9 +148,10 @@ local FACTS = {
     [8313] = {8, 3, 3}, -- Poison
     [11790] = {8, 3, 4}, -- Poison Cloud
     [9824] = {1, 3, 6}, -- Pounce Bleed
+    [1293537] = {16}, -- Power Overwhelming
     [1238069] = {1}, -- Primal Bite
     [6552] = {1}, -- Pummel
-    [12526] = {4, 3, 4}, -- Pyroblast
+    [12526] = {4, 3, 4, 1.6}, -- Pyroblast
     [1282385] = {4}, -- Rain of Fire
     [1823] = {1, 3, 3}, -- Rake
     [2973] = {1}, -- Raptor Strike
@@ -161,6 +175,7 @@ local FACTS = {
     [1309633] = {32}, -- Shadow Word: Death
     [589] = {32, 3, 8}, -- Shadow Word: Pain
     [29640] = {32}, -- Shadowbolt
+    [18871] = {32}, -- Shadowburn
     [28382] = {32}, -- Shadowguard
     [1329283] = {1}, -- Shank
     [72] = {1}, -- Shield Bash
@@ -513,6 +528,55 @@ local NO_DAMAGE = {
     [355] = true, -- Taunt
     [20549] = true, -- War Stomp
 }
+-- (1.32.3) Only ever tick, from their cast on: no direct hit in the game's files (15 to 3,031 ticks each), and
+-- their misses, as NO_DAMAGE's, always in the cast's own frame (178 of 178, and 299 of 299). So nothing of
+-- theirs is on its way after it. Not Serpent Sting: the arrow flies, its misses came later (22 of 22).
+local TICK_ONLY = {
+    [6217] = true, -- Bane of Agony
+    [6223] = true, -- Corruption
+    [1325758] = true, -- Death Mark
+    [19277] = true, -- Devouring Plague
+    [8633] = true, -- Garrote
+    [24977] = true, -- Insect Swarm
+    [772] = true, -- Rend
+    [9493] = true, -- Rip
+    [11273] = true, -- Rupture
+    [589] = true, -- Shadow Word: Pain
+    [18265] = true, -- Siphon Life
+    [1316697] = true, -- Wrack
+}
+-- (1.32.3) A spell of the same name as one in FACTS but with another beat, by its own id: a weapon's Rend
+-- ticks every 2 s, the warrior's every 3 (the author's 2026-12-23 log with the game's file)
+local OWN_FACTS = {
+    [18202] = {1, 2, 7}, -- Rend
+    [17483] = {32, 2, 3}, -- Shadow Bolt: an item's, 239 of 241 ticks every 2 s; the warlock's never ticks
+}
+-- (1.32.3) While Wrack is on a mob, these of yours tick there twice as often: each tick sets the time to the
+-- next, half when Wrack is on it then. 1452 of 1584 pairs of ticks in the game's files; not Immolate. By
+-- their plain beat 6 of 10 were on it, and took each other's icon.
+local HASTENS = {1316697} -- Wrack
+local HASTENED = {6217, 6223, 18265} -- Bane of Agony, Corruption, Siphon Life
+local HASTE_LASTS = 6 -- seconds, or until your next cast
+-- (1.32.3) Attacks that give combo points, in their cast's own frame (FFT.GivesCombo). In the game's files a real
+-- energy gain came in the frame of one of them once in some 4,000 casts. Not the finishers: Ruthlessness
+-- gives a point there too, but so does Relentless Strikes energy.
+local COMBO = {
+    [11269] = true, -- Ambush
+    [11281] = true, -- Backstab
+    [1833] = true, -- Cheap Shot
+    [9850] = true, -- Claw
+    [8633] = true, -- Garrote
+    [14278] = true, -- Ghostly Strike
+    [11286] = true, -- Gouge
+    [16511] = true, -- Hemorrhage
+    [1241584] = true, -- Mutilate
+    [9827] = true, -- Pounce
+    [14183] = true, -- Premeditation
+    [9904] = true, -- Rake
+    [9867] = true, -- Ravage
+    [9830] = true, -- Shred
+    [11293] = true, -- Sinister Strike
+}
 -- Buffs that strike with a direct hit of their own when you are struck: Lightning Shield
 local STRIKES = {
     {school = 8, 324, 325, 905, 945, 8134, 10431, 10432},
@@ -522,6 +586,8 @@ local STRIKES = {
 local byName, noDamage = {}, {}
 local healTicks, noHeal, healTotems, healSpreads = {}, {}, {}, {} -- (1.32.1) by name, from HEAL_TICKS, NO_HEAL, HEAL_TOTEMS, HEAL_SPREADS
 local noTick, tickAtCast = {}, {} -- (1.32.2) by name, from NO_TICK and TICK_AT_CAST
+local tickOnly, combo = {}, {} -- (1.32.3) by name, from TICK_ONLY and COMBO
+local shared, traps, hastens, hastened = {}, {}, {}, {} -- (1.32.3) by name, from OWN_FACTS, TRAPS, HASTENS, HASTENED
 local toAsk, askedAt
 local moreToAsk -- (1.32.1) {id, into, value} not named yet
 local function Ask()
@@ -540,6 +606,12 @@ local function Ask()
         for id in pairs(HEAL_SPREADS) do moreToAsk[#moreToAsk + 1] = {id, healSpreads, true} end
         for id in pairs(NO_TICK) do moreToAsk[#moreToAsk + 1] = {id, noTick, true} end
         for id in pairs(TICK_AT_CAST) do moreToAsk[#moreToAsk + 1] = {id, tickAtCast, true} end
+        for id in pairs(TICK_ONLY) do moreToAsk[#moreToAsk + 1] = {id, tickOnly, true} end
+        for id in pairs(COMBO) do moreToAsk[#moreToAsk + 1] = {id, combo, true} end
+        for id in pairs(OWN_FACTS) do moreToAsk[#moreToAsk + 1] = {id, shared, true} end
+        for _, id in ipairs(TRAPS) do moreToAsk[#moreToAsk + 1] = {id, traps, true} end
+        for _, id in ipairs(HASTENS) do moreToAsk[#moreToAsk + 1] = {id, hastens, true} end
+        for _, id in ipairs(HASTENED) do moreToAsk[#moreToAsk + 1] = {id, hastened, true} end
     end
     for id, f in pairs(toAsk or {}) do
         local ok, name = pcall(C_Spell.GetSpellName, id)
@@ -596,46 +668,113 @@ function FFT.NoDamage(name)
     return noDamage[name] == true
 end
 
+-- (1.32.3) a spell that never hits at once: it does no damage, or only ticks
+function FFT.NoDirectHit(name)
+    if FFT.NoDamage(name) then return true end
+    if tickOnly[name] == nil then Ask() end
+    return tickOnly[name] == true
+end
+
+-- (1.32.3) an attack that gives combo points as it is cast (COMBO)
+function FFT.GivesCombo(name)
+    if combo[name] == nil then Ask() end
+    return combo[name] == true
+end
+
+-- (1.32.3) What the lists say isn't learned again from the hits. A spell with no beat learned one from
+-- others' hits that fell on its steps: Holy Wrath every 1 s, a seal, Holy Shield, Ghostly Strike as a
+-- bleed. Consecration's, Garrote's and Rupture's hits then had two spells they could be, and no icon.
+-- FixedBeat: no beat from its cast to learn. A trap has one, from when a mob walks in.
+function FFT.FixedBeat(name)
+    if byName[name] == nil and not noDamage[name] then Ask() end
+    return (byName[name] ~= nil or noDamage[name] == true) and not traps[name]
+end
+-- NeverTicks: not for a name that an item's ticking spell has too (OWN_FACTS)
+function FFT.NeverTicks(name)
+    if not FFT.FixedBeat(name) or shared[name] then return false end
+    local f = byName[name]
+    return type(f) ~= "table" or not (f[2] or f.pulse)
+end
+
+-- (1.32.3) Wrack on a mob (HASTENS). at: the mob's plate, nil for a cast at no mob
+local hasted = {} -- {plate, t, stop}
+function FFT.NoteHaste(name, at, now)
+    local h = hasted[#hasted]
+    if h and h.stop > now then h.stop = now end
+    if at and hastens[name] then hasted[#hasted + 1] = {plate = at, t = now, stop = now + HASTE_LASTS} end
+    while hasted[1] and now - hasted[1].t > 60 do table.remove(hasted, 1) end
+end
+-- How far now is from the nearest tick of this DoT, when Wrack was on its mob since its cast; nil if it wasn't
+function FFT.HastenedOff(plate, d, period, now)
+    if not hastened[d.name] then return nil end
+    local on = {}
+    for _, h in ipairs(hasted) do
+        if h.plate == plate and h.stop > d.t0 then on[#on + 1] = h end
+    end
+    if #on == 0 then return nil end
+    local at, before = d.t0, nil
+    while at < now do
+        before = at
+        local step = period
+        for _, h in ipairs(on) do
+            if at >= h.t - 0.005 and at < h.stop - 0.005 then step = period / 2 end
+        end
+        at = at + step
+    end
+    if before == nil or before == d.t0 or at - now < now - before then return now - at end
+    return now - before
+end
+
 -- Your cast of a listed spell: what the addon would learn about it, set from the first one on (and a
--- wrong lesson put right)
-function FFT.SeedSpell(name)
-    local db = FFT.db
-    if not db or type(name) ~= "string" then return end
+-- wrong lesson put right). spellID: for one that only shares its name (OWN_FACTS)
+function FFT.SeedSpell(name, spellID)
+    local own = FFT.learned
+    if not own or type(name) ~= "string" then return end
     if not byName[name] and not noDamage[name] then Ask() end
     if noDamage[name] then
-        if db.spellSchools then db.spellSchools[name] = nil end
+        if own.spellSchools then own.spellSchools[name] = nil end
         return
     end
-    local f = byName[name]
+    local f = spellID and OWN_FACTS[spellID] or byName[name]
     if not f then return end
     if type(f) == "number" then -- a heal: never a source of damage
-        db.healTickers = db.healTickers or {}
-        db.healTickers[name] = f
+        own.healTickers = own.healTickers or {}
+        own.healTickers[name] = f
         return
     end
     if f.pulse then
-        db.placedBeats = db.placedBeats or {}
-        db.placedBeats[name] = {school = f.pulse[1], period = f.pulse[2]}
+        own.placedBeats = own.placedBeats or {}
+        own.placedBeats[name] = {school = f.pulse[1], period = f.pulse[2]}
         return
     end
-    db.spellSchools = db.spellSchools or {}
-    db.spellSchools[name] = f[1]
+    own.spellSchools = own.spellSchools or {}
+    own.spellSchools[name] = f[1]
+    -- (1.32.3) its burning ground's beat; a beat or ticks learned wrongly before go
+    if f.ground then
+        own.placedBeats = own.placedBeats or {}
+        own.placedBeats[name] = {school = f[1], period = f.ground, lasts = f.lasts}
+    elseif own.placedBeats and FFT.FixedBeat(name) then
+        own.placedBeats[name] = nil
+    end
+    if own.dotPeriods and FFT.NeverTicks(name) then own.dotPeriods[name] = nil end
     if not f[2] then return end
-    db.dotPeriods = db.dotPeriods or {}
-    local d = db.dotPeriods[name]
-    if d then d.late = f[4] end -- (1.31.71)
+    local late = f[4]
+    if f.class and ns.Plain(select(2, UnitClass("player"))) ~= f.class then late = nil end
+    own.dotPeriods = own.dotPeriods or {}
+    local d = own.dotPeriods[name]
+    if d then d.late = late end -- (1.31.71)
     if not (d and d.school == f[1] and math.abs(d.period - f[2]) <= 0.1) then
-        db.dotPeriods[name] = {school = f[1], period = f[2], ticks = f[3], late = f[4]}
+        own.dotPeriods[name] = {school = f[1], period = f[2], ticks = f[3], late = late}
     elseif (d.ticks or 0) < f[3] then
         d.ticks = f[3]
     end
 end
 
 function FFT.SeedMinion(id)
-    local db = FFT.db
-    if not (db and MINIONS[id]) then return end
-    db.minionSchools = db.minionSchools or {}
-    db.minionSchools[id] = MINIONS[id]
+    local own = FFT.learned
+    if not (own and MINIONS[id]) then return end
+    own.minionSchools = own.minionSchools or {}
+    own.minionSchools[id] = MINIONS[id]
 end
 
 -- A spell cast at no mob: the school of its hits in that moment (Fire Nova), false when none come
@@ -743,12 +882,12 @@ end
 function FFT:SpellStatus()
     local ok, names = pcall(Attacks)
     if not ok or not names then return ns.Print("your spellbook can't be read in this client") end
-    local db, listed, learned, unknown = FFT.db, 0, 0, {}
+    local own, listed, learned, unknown = FFT.learned, 0, 0, {}
     askedAt = nil -- names not answered before are asked again now
     Ask()
     for _, name in ipairs(names) do
         if byName[name] or noDamage[name] then listed = listed + 1
-        elseif (db.spellSchools and db.spellSchools[name]) or (db.dotPeriods and db.dotPeriods[name]) then learned = learned + 1
+        elseif (own.spellSchools and own.spellSchools[name]) or (own.dotPeriods and own.dotPeriods[name]) then learned = learned + 1
         else unknown[#unknown + 1] = name end
     end
     ns.Print(("%d attack spells in your spellbook: %d known from the start, %d learned from your casts"):format(

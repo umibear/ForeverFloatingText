@@ -98,18 +98,18 @@ local function ManaCost(id)
 end
 -- (1.31.33) The spell the game's proc makes free, once learned ({id, name}, saved; FFT.ProcLearnSpell)
 local function ProcSpell()
-    local p = FFT.db and FFT.db.procSpell
+    local p = FFT.db and FFT.learned.procSpell
     if type(p) == "table" and type(p.id) == "number" and type(p.name) == "string" then return p end
 end
 -- a Maelstrom player: once seen with either buff while readable (saved)
 local function MaelstromSeen()
     local db = FFT.db
     if not db then return false end
-    if not db.maelstromSeen and (HasAura(MAELSTROM_READY) or HasAura(MAELSTROM_WEAPON)) then
-        db.maelstromSeen = true
+    if not FFT.learned.maelstromSeen and (HasAura(MAELSTROM_READY) or HasAura(MAELSTROM_WEAPON)) then
+        FFT.learned.maelstromSeen = true
         Log("Maelstrom Weapon seen on you: its proc notice now follows the buff")
     end
-    return db.maelstromSeen == true
+    return FFT.learned.maelstromSeen == true
 end
 -- (1.31.7, log only) your buffs by name, spell ID and stacks, and what the lookups by ID say, while readable
 local function LogBuffs(why)
@@ -310,8 +310,8 @@ FFT.ProcSeeForm = SeeForm -- for FFT:ProcShow, defined above it
 local function CastBars()
     local db = FFT.db
     if not db then return {} end
-    db.castBarSpells = db.castBarSpells or {} -- spell name -> true: seen with a cast bar
-    return db.castBarSpells
+    FFT.learned.castBarSpells = FFT.learned.castBarSpells or {} -- spell name -> true: seen with a cast bar
+    return FFT.learned.castBarSpells
 end
 local function Used()
     if math.abs(lastUse.t - lastRemoval) > SAME_FRAME then return end
@@ -476,7 +476,7 @@ watch:SetScript("OnEvent", function(_, event, a1, a2, a3)
         Log("addon restriction %s: %s", name, EnumName("AddOnRestrictionState", state))
         if state ~= inactive then return end
         -- with no text up: only until Maelstrom Weapon was once seen on you (its stacks stay after a fight)
-        if not Find("game") and FFT.db and FFT.db.maelstromSeen then return end
+        if not Find("game") and FFT.db and FFT.learned.maelstromSeen then return end
         -- a frame later: the game's answers about restrictions aren't final while it sends this
         C_Timer.After(0, function()
             MaelstromSeen()
@@ -736,6 +736,17 @@ end)
 local CLEARCASTING = 16246 -- the shaman's in the game's file; a druid's there is 16870
 local CLEARCAST_BY_CLASS = {SHAMAN = 16246, DRUID = 16870, MAGE = 12536}
 local COST_SPELLS = 6      -- the spells last cast whose mana cost is watched
+-- (1.32.3) A druid's is told by two spells asked by ID, cast lately or not: in a form the six watched
+-- are Claws and Rips, which cost no mana (the author's 2026-12-23 log with the game's file: 2 of 6
+-- told; Rejuvenation or Moonfire read 0 in a form in the frame of the 4 that had one still watched).
+-- Faerie Fire is no proof: free in a form without it. In the game's files a druid's Clearcasting freed
+-- Rejuvenation, Regrowth, Healing Touch, Swiftmend, Moonfire... 89 of 91 times (never Wrath), and
+-- never a spell that neither harms nor heals (Remove Curse, Abolish Poison: 21 of 21 paid). All 57
+-- free casts without it had a buff that frees everything ("Preparation" before a battleground, a raid
+-- boss's "Power Overwhelming"), so one of those two at no cost: not Clearcasting.
+local CLEAR_PROOF = {
+    DRUID = {frees = {774, 8921}, never = {2782, 2893}}, -- Rejuvenation, Moonfire; Remove Curse, Abolish Poison
+}
 local clear = {spells = {}} -- spells: {id, name, max = the highest mana cost read}, newest first
 
 -- Your class's Clearcasting: its spell ID and name; false for a class without one, nil while the
@@ -748,7 +759,36 @@ local function ClearSpell()
     local name = id and Plain(C_Spell.GetSpellName(id))
     if type(name) ~= "string" or name ~= Plain(C_Spell.GetSpellName(CLEARCASTING)) then id, name = false, nil end
     clear.id, clear.name = id, name
+    local proof = id and CLEAR_PROOF[class]
+    if proof then
+        clear.proof = {never = proof.never}
+        for i, s in ipairs(proof.frees) do clear.proof[i] = {id = s, name = Plain(C_Spell.GetSpellName(s))} end
+    end
     return id, name
+end
+
+-- (1.32.3) By CLEAR_PROOF: true (and the spell) when one that cost mana costs none now; false when
+-- they cost mana, or when everything is free (the third value: the spell that says so); nil when
+-- nothing says
+local function ProofFree()
+    local free, costly
+    for _, s in ipairs(clear.proof) do
+        local cost = ManaCost(s.id)
+        if cost and cost > 0 then
+            costly = true
+            if not s.max or cost > s.max then s.max = cost end
+        elseif cost == 0 and s.max and not free then
+            free = s
+        end
+    end
+    if free then
+        for _, id in ipairs(clear.proof.never) do
+            if ManaCost(id) == 0 then return false, free, id end
+        end
+        return true, free
+    end
+    if costly then return false end
+    return nil
 end
 
 -- Whether the game hides this buff from addons now: true / false, nil when it doesn't say
@@ -796,7 +836,7 @@ end
 -- cost (two of different names are Clearcasting's doing), free only since the notice's frame (one
 -- free before it was freed by something else). The author's 2026-11-22 08:58 log: "Lightning Bolt
 -- 0, was 215" 0.009-0.018 s after each of 24 notices, the cost back in the frame of the bolt that
--- used the proc. Saved (FFT.db.procSpell): after a /reload the watched spells start empty, and the
+-- used the proc. Saved (FFT.learned.procSpell): after a /reload the watched spells start empty, and the
 -- spell's cost can be asked by its ID alone. A new rank is learned as the old one was.
 function FFT.ProcLearnSpell()
     local db = FFT.db
@@ -805,11 +845,33 @@ function FFT.ProcLearnSpell()
     local free, spell, second = FreeCast()
     if free ~= false or not spell or second then return end
     if not spell.freeSince or spell.freeSince < r.shownAt - SAME_FRAME then return end
-    local p = db.procSpell
+    local p = FFT.learned.procSpell
     if type(p) == "table" and p.id == spell.id then return end
-    db.procSpell = {id = spell.id, name = spell.name}
+    FFT.learned.procSpell = {id = spell.id, name = spell.name}
     Log("proc game frees %s (spell %s: 0 mana, was %s): from now on, after a cast of another spell, its cost says whether the proc is still up",
         spell.name, tostring(spell.id), tostring(spell.max))
+end
+
+-- (1.32.3, probe) What the spells you last cast cost now, in any power ("Claw 3:45": power type 3 is
+-- energy), for the recording only: no rule reads it. In the game's file all 6 of the author's procs
+-- (2026-12-23 log) made a Claw, Rip or Lacerate free; whether an addon is told so isn't known. If it is,
+-- "what you cast is free now" could take the place of CLEAR_PROOF. By name, so a cast alone changes nothing.
+local function CostsNow()
+    local out = {}
+    for _, s in ipairs(clear.spells) do
+        local ok, costs = pcall(C_Spell.GetSpellPowerCost, s.id)
+        local list = {}
+        if not ok then list[1] = "error"
+        elseif IsSecret(costs) then list[1] = "<secret>"
+        elseif type(costs) == "table" then
+            for _, c in ipairs(costs) do
+                list[#list + 1] = (IsSecret(c) or type(c) ~= "table") and "<secret>" or ("%s:%s"):format(S(c.type), S(c.cost))
+            end
+        end
+        out[#out + 1] = ("%s %s"):format(s.name, #list > 0 and table.concat(list, "+") or "none given")
+    end
+    table.sort(out)
+    return table.concat(out, ", ")
 end
 
 local function ClearLook()
@@ -817,7 +879,8 @@ local function ClearLook()
     local id, name = ClearSpell()
     if not id then return end
     local byAura = ClearAura(id)
-    local free, spell, second = FreeCast()
+    local free, spell, second, all
+    if clear.proof then free, spell, all = ProofFree() else free, spell, second = FreeCast() end
     -- (1.31.34) One watched spell alone at no cost: the spell the game's proc frees, once learned,
     -- is asked by its ID as the second spell, watched or not. The author's 2026-11-22 18:29 log
     -- with the game's file, 135034.591: Clearcasting came with a Fire Nova, "Earth Shock 0, was
@@ -825,7 +888,7 @@ local function ClearLook()
     -- six spells watched (food and drink cast since), and no alert. In that file no spell but
     -- Lightning Bolt was ever cast for no mana without Clearcasting on (19 such casts with it).
     local byId
-    if free == false and spell then
+    if free == false and spell and not clear.proof then
         local p = ProcSpell()
         if p and p.name ~= spell.name and ManaCost(p.id) == 0 then free, byId = true, p end
     end
@@ -834,13 +897,21 @@ local function ClearLook()
         if spell then
             what = (" (%s 0, was %s; %s)"):format(spell.name, tostring(spell.max),
                 second and ("%s 0, was %s"):format(second.name, tostring(second.max))
-                or byId and ("%s 0, asked by its ID"):format(byId.name) or "one spell alone: not told")
+                or byId and ("%s 0, asked by its ID"):format(byId.name)
+                or clear.proof and (all and ("everything is free, spell %d too: not told"):format(all) or "asked by its ID")
+                or "one spell alone: not told")
         end
-        local line = ("%s: its buff (%s) hidden by the game %s, on you %s; two watched spells cost no mana %s%s"):format(
-            name, tostring(id), tostring(ClearHidden(id)), tostring(byAura), tostring(free), what)
+        local line = ("%s: its buff (%s) hidden by the game %s, on you %s; %s cost no mana %s%s"):format(
+            name, tostring(id), tostring(ClearHidden(id)), tostring(byAura),
+            clear.proof and "the spells it frees" or "two watched spells", tostring(free), what)
         if line ~= clear.logged then
             clear.logged = line
             Log("%s", line)
+        end
+        local costs = clear.proof and C_Spell.GetSpellPowerCost and CostsNow() or ""
+        if costs ~= "" and costs ~= clear.costs then
+            clear.costs = costs
+            Log("probe: your last spells cost now: %s", costs)
         end
     end
     local up = byAura
@@ -908,6 +979,9 @@ clearWatch:SetScript("OnEvent", function(_, event, _, a2, a3)
         local name = Plain(C_Spell.GetSpellName(spell))
         table.insert(clear.spells, 1, known or {id = spell, name = type(name) == "string" and name or tostring(spell)})
         clear.spells[COST_SPELLS + 1] = nil
+        for _, s in ipairs(clear.proof or {}) do -- (1.32.3) the rank you cast
+            if s.name == name then s.id = spell end
+        end
     end
     ClearSoon()
 end)

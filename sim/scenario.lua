@@ -69,12 +69,11 @@ local ADDON_FILES = {
 }
 
 -- what you knew before this fight (learned in earlier fights; the author's saved settings have these)
-ForeverFloatingTextDB = {}
+ForeverFloatingTextDB, ForeverFloatingTextCharDB = {}, {}
 if CONFIG.learned ~= false then
-    ForeverFloatingTextDB.spellSchools = {["Earth Shock"] = 8, ["Flame Shock"] = 4}
-    ForeverFloatingTextDB.dotPeriods = {["Flame Shock"] = {period = 3, ticks = 4, school = 4}}
-    ForeverFloatingTextDB.minionSchools = {[3606] = 4}
-    ForeverFloatingTextDB.learnVersion = 2
+    ForeverFloatingTextCharDB.spellSchools = {["Earth Shock"] = 8, ["Flame Shock"] = 4}
+    ForeverFloatingTextCharDB.dotPeriods = {["Flame Shock"] = {period = 3, ticks = 4, school = 4}}
+    ForeverFloatingTextCharDB.minionSchools = {[3606] = 4}
 end
 for k, v in pairs(CONFIG.settings or {}) do ForeverFloatingTextDB[k] = v end
 
@@ -542,10 +541,10 @@ if CONFIG.details then
     P("  others' hits and misses on the boss: %.1f per second", others / COUNTED_SECONDS)
     P("  Combat Log: %s", FFT:ClogStatus())
     local learned = {}
-    for name, d in pairs(ForeverFloatingTextDB.dotPeriods or {}) do
+    for name, d in pairs(ForeverFloatingTextCharDB.dotPeriods or {}) do
         learned[#learned + 1] = ("%s every %.2fs x%d%s"):format(name, d.period, d.ticks, d.exact and " (exact)" or "")
     end
-    for school, p in pairs(ForeverFloatingTextDB.swingProcs or {}) do
+    for school, p in pairs(ForeverFloatingTextCharDB.swingProcs or {}) do
         learned[#learned + 1] = ("swing proc school %d (%d seen)"):format(school, #p)
     end
     table.sort(learned)

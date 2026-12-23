@@ -227,7 +227,7 @@ function ns.CreateOptions(FFT)
     Header("Resource Gains")
     Checkbox("showPower", "Show resource gains",
         "Mana, rage and energy the game reports as gained: Life Tap, Evocation, potions, Mana Spring Totem, "
-        .. "Bloodrage, Thistle Tea and similar, from you or from others. Natural regeneration isn't reported. "
+        .. "Bloodrage, Thistle Tea and similar, from you or from others. Natural regeneration isn't reported. Combo points aren't shown. "
         .. "To get them, the game's floating combat text stays on while this (or buffs gained / faded) is on; the addon hides "
         .. "the game's own text over your character instead.", ApplyBlizzard)
     Checkbox("showPeriodicPower", "Show periodic resource gains",

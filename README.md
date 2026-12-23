@@ -65,7 +65,7 @@ the addon. Only the Combat Log stays on the addon's filter: pick another on its 
 | `/fft clog` | Combat Log state; turns its messages back on |
 | `/fft heals` | Learned heal-over-time and damage-over-time rhythms |
 | `/fft spells` | The attacks in your spellbook the addon doesn't know yet |
-| `/fft forget` | Forget everything learned: heal and damage rhythms, spell schools, each weapon's and druid form's swing delays |
+| `/fft forget` | Forget everything learned on this character: spell schools, damage and heal rhythms, weapon procs, swing delays, buffs. Settings and other characters stay |
 | `/fft cvars` | Blizzard's combat text settings and their defaults |
 | `/fft reset` | Put Blizzard's combat text settings back to their defaults |
 | `/fft debug` | Start or stop recording a debug log |

@@ -185,6 +185,26 @@ local function ShowGain(amount, crit, token)
     FFT:Show(nil, nil, FFT.Color("colorPower"), crit, PowerOptions(PowerFormat(token), {ns.FormatAmount(amount)}))
 end
 
+-- (1.32.3) A combo point comes as a gain too ("+1"), and in a fight its amount and its token are hidden, so it
+-- was named by the power bar: "+1 Energy" at each Claw (the author's 2026-12-23 log: 61 of 61 such gains in
+-- Cat Form, in the game's file all power type 4). Never shown: the game has its own combo points. Told by the
+-- token when readable, else, while your bar is energy, by the cast in its frame (FFT.ComboCast; the gain is
+-- said before the cast, so asked a moment later). Not by GetComboPoints: the points are the target's, and
+-- one that died has none.
+local COMBO_WAIT = 0.05
+local function NotCombo(token, show)
+    token = Plain(token)
+    if token == "COMBO_POINTS" then return Log("  combo points: not shown") end
+    local ok, _, bar = pcall(UnitPowerType, "player")
+    if type(token) == "string" or not ok or Plain(bar) ~= "ENERGY" then return show() end
+    local at = GetTime()
+    C_Timer.After(COMBO_WAIT, function()
+        local by = FFT.ComboCast(at)
+        if by then return Log("  combo points (%s): not shown", by) end
+        show()
+    end)
+end
+
 -- (1.24.1, probe) every other kind the feed brings, with each value or <secret>, only while
 -- /fft debug records. To learn what's there before building anything on it: partial
 -- block / resist / absorb amounts on you (BLOCK, RESIST, ABSORB and SPELL_ ones: damage, then the
@@ -234,7 +254,7 @@ function FFT:OnCombatText(kind)
     -- (1.31.0) Mana Spring, Blessing of Wisdom: a tick every 2 s, off unless chosen (the author: "spammy")
     if kind == "PERIODIC_ENERGIZE" and not db.showPeriodicPower then return end
     feedCount, feedLast, feedLastAt = feedCount + 1, kind, GetTime()
-    ShowGain(amount, false, token)
+    NotCombo(token, function() ShowGain(amount, false, token) end)
 end
 
 function FFT:OnPowerGain(flag, amount)
@@ -248,6 +268,7 @@ function FFT:OnPowerGain(flag, amount)
         if feedLastAt and math.abs(feedLastAt - at) <= FEED_WAIT + 0.05 then
             return Log("  power gain shown from the combat text feed")
         end
+        if FFT.ComboCast(at) then return Log("  combo points: not shown") end -- (1.32.3)
         ShowGain(amount, flag == "CRITICAL")
     end)
 end

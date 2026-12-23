@@ -99,7 +99,7 @@ local function PlayerGuid() return Plain(UnitGUID("player")) end
 local function FindPeriod(times) return ns.FindPeriod(times, MIN_PERIOD, LEARN_TOLERANCE) end
 
 local function Learned(name)
-    local list = db().learnedHots
+    local list = FFT.learned.learnedHots
     return list and list[name]
 end
 
@@ -124,8 +124,8 @@ local function Observe(name, guid, at)
     local found = FindPeriod(o.times)
     if not found then return false end
 
-    local list = db().learnedHots or {}
-    db().learnedHots = list
+    local list = FFT.learned.learnedHots or {}
+    FFT.learned.learnedHots = list
     local old = list[name]
     if old and math.abs(old.period - found.period) <= LEARN_TOLERANCE then
         if found.ticks > old.ticks then old.ticks = found.ticks end
@@ -179,7 +179,7 @@ end
 -- A heal line of yours (the filter's "heal" color) comes in its cast's own frame, Chain Heal's
 -- jumps too: the one helpful cast of yours in that frame is its spell.
 -- A tick's line ("hot") is a spell of yours cast on that unit when it lands on that spell's beat:
--- a whole number of its periods after the cast (HotBeat). The period is learned (db.healTickers,
+-- a whole number of its periods after the cast (HotBeat). The period is learned (FFT.learned.healTickers,
 -- spell name -> seconds) from casts that were the only one on that unit in the last ICON_HOT_WINDOW s
 -- that neither healed at once nor cured; a spell that does heal at once (Regrowth) has its period from
 -- Spells.lua alone (1.31.70: its ticks never had an icon). Without the beat, ticks from something else took a
@@ -246,7 +246,7 @@ end
 function FFT.LogHealState()
     HotBeat(true)
     local parts = {}
-    for name, p in pairs(db() and db().healTickers or {}) do parts[#parts + 1] = ("%s %.1f s"):format(name, p) end
+    for name, p in pairs(FFT.learned and FFT.learned.healTickers or {}) do parts[#parts + 1] = ("%s %.1f s"):format(name, p) end
     table.sort(parts)
     Log("  heal tick periods learned: %s", #parts > 0 and table.concat(parts, ", ") or "none")
 end
@@ -265,8 +265,8 @@ local function Vote(c, p)
     while #list > HOT_VOTES do table.remove(list, 1) end
     local count = {}
     for _, v in ipairs(list) do if v then count[v] = (count[v] or 0) + 1 end end
-    local tickers = db().healTickers or {}
-    db().healTickers = tickers
+    local tickers = FFT.learned.healTickers or {}
+    FFT.learned.healTickers = tickers
     for period, n in pairs(count) do
         if n >= 3 and n >= 0.75 * #list and tickers[c.name] ~= period then
             Log("  %s ticks every %.1fs: learned for its icon (%d of its last %d casts)%s", c.name, period, n,
@@ -350,7 +350,7 @@ end
 -- before the line counted), so 27 of those ticks were shown with the totem's icon in the author's
 -- dungeon that day.
 local function CouldTick(guid, at)
-    local tickers = db().healTickers or {}
+    local tickers = FFT.learned.healTickers or {}
     local seen = {}
     for i = #iconCasts, 1, -1 do
         local c = iconCasts[i]
@@ -399,8 +399,8 @@ local function HealIcon(h, lineAt, kind)
         return
     end
     if not h.guid then return end
-    local tickers = db().healTickers or {}
-    db().healTickers = tickers
+    local tickers = FFT.learned.healTickers or {}
+    FFT.learned.healTickers = tickers
     -- the newest cast of each spell on this unit; (1.32.2) not one that only heals at once (NO_TICK):
     -- one whose line wasn't told in a crowd voted for a period as if it ticked; (1.32.2) a cast in the
     -- line's own frame too (TICK_AT_CAST, below)
@@ -470,7 +470,7 @@ end
 -- (1.32.0) Whether your cast at t put a heal over time's buff on you, or may have (target unknown):
 -- for Insight (Procs.lua), whose buff is told by no other one being possible
 function FFT.HotOnYou(name, t)
-    local tickers = db().healTickers
+    local tickers = FFT.learned.healTickers
     if not (Learned(name) or tickers and tickers[name]) then return false end
     for _, c in ipairs(casts) do
         if c.name == name and InFrame(c.t, t) then return c.guid == nil or c.guid == PlayerGuid() end
@@ -527,15 +527,15 @@ end
 -- Solo, count whether a spell's cast heals at once. A learned HoT whose casts never
 -- heal at once (Renew, Rejuvenation) then can't claim someone else's heal right after it.
 function FFT:NoteHealKind(name, kind)
-    local kinds = db().healKinds or {}
-    db().healKinds = kinds
+    local kinds = FFT.learned.healKinds or {}
+    FFT.learned.healKinds = kinds
     local k = kinds[name] or {direct = 0, none = 0}
     kinds[name] = k
     k[kind] = k[kind] + 1
 end
 
 local function HealsAtOnce(name)
-    local k = db().healKinds and db().healKinds[name]
+    local k = FFT.learned.healKinds and FFT.learned.healKinds[name]
     if not (Learned(name) and k) then return true end
     return k.direct > 0 or k.none < 3
 end
@@ -870,7 +870,7 @@ function FFT:HealStatus()
     local chain = ChainHealName()
     Print("Chain Heal: " .. (chain and ("recognised as \"" .. chain .. "\"") or
         ("spell " .. CHAIN_HEAL_ID .. " not found in this client, jumps won't show")))
-    local list = db().learnedHots
+    local list = FFT.learned.learnedHots
     if not list or not next(list) then
         Print("no heal-over-time spells learned yet. Cast them while solo and they're learned from your ticks.")
     else
@@ -879,7 +879,7 @@ function FFT:HealStatus()
                 info.area and ", heals around you" or ""))
         end
     end
-    local dotList = db().dotPeriods
+    local dotList = FFT.learned.dotPeriods
     if not dotList or not next(dotList) then
         Print("no damage-over-time spells learned yet. They're learned from your ticks where your threat can be read (out in the world).")
     else
@@ -887,10 +887,10 @@ function FFT:HealStatus()
             Print(("%s (damage): tick every %.2fs, up to %d ticks, school %d"):format(name, info.period, info.ticks, info.school))
         end
     end
-    for name, school in pairs(db().placedSchools or {}) do
+    for name, school in pairs(FFT.learned.placedSchools or {}) do
         Print(("%s (placed, like a trap): hits as school %d"):format(name, school))
     end
-    local minionList = db().minionSchools
+    local minionList = FFT.learned.minionSchools
     if minionList and next(minionList) then
         for id, school in pairs(minionList) do
             local name = type(id) == "number" and ns.Plain(C_Spell.GetSpellName(id)) or tostring(id)
@@ -899,17 +899,9 @@ function FFT:HealStatus()
     end
 end
 
-function FFT:ForgetHots()
-    db().learnedHots = nil
-    db().healKinds = nil
-    db().dotPeriods = nil
-    db().spellSchools = nil
-    db().minionSchools = nil
-    db().placedSchools = nil -- (1.31.61) traps (Core.lua FFT.PlacedVote)
-    db().procSpell = nil -- (1.31.33) the spell the game's proc frees (Procs.lua)
+function FFT.ForgetHots() -- what is running or watched now (FFT:ForgetLearned clears what was saved)
     wipe(periodic)
     wipe(observing)
-    Print("forgot everything learned: heal-over-time and damage-over-time rhythms, spell schools.")
 end
 
 function FFT:TestHeals()
