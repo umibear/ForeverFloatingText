@@ -8,8 +8,10 @@ as yours.
 
 ## What it shows
 
-- Your damage and misses over the enemy's nameplate, in spell school colors, crits bigger,
+- Your damage and misses over the enemy's nameplate, in spell school colors,
   damage-over-time ticks smaller, or all in one scrolling area if you prefer (Damage options)
+- Critical hits and heals, yours and those on you, burst in big and hold still for a moment (can be
+  turned off)
 - The spell's icon before a number when only one thing of yours can have made it: your swings,
   shots, a spell in its cast's moment or on its way, your damage-over-time ticks, Windfury,
   your totem's pulses on their beat (Magma Totem), Fire Nova, your channel's hits while it runs
@@ -19,7 +21,7 @@ as yours.
   a tick on its spell's beat (known for the common spells, learned from your casts for others); icons can be turned off apart from damage's
 - Damage and heals you take, with who healed you on direct heals; damage your pet takes
 - Mana, rage and energy you gain (Mana Spring Totem, potions)
-- Alerts: Windfury, your dispels, cooldowns ready, your target's emotes, entering and leaving combat
+- Alerts: Windfury, your weapon's stuns, your dispels, cooldowns ready, your target's emotes, entering and leaving combat
   (killing blows if you want them)
 - Buffs and debuffs you gain, at their own position (fades and your own totems' buffs if you want
   them; `/fft hide <buff>` leaves one out)

@@ -273,6 +273,8 @@ function ns.CreateOptions(FFT)
         .. "A proc whose extra attacks all miss isn't shown.")
     Checkbox("showHandOfJustice", "Show Hand of Justice procs",
         "\"Hand of Justice!\" when the trinket gives you an extra attack, while you wear it.", ApplyBlizzard)
+    Checkbox("showStunProc", "Show weapon stuns",
+        "\"BONK!\" over the enemy when The Unstoppable Force stuns it. Only your own procs.")
     Checkbox("showLowWarnings", "Show low health / mana",
         "\"Health Low\" and \"Mana Low\", in the game's own words, once as your health or mana drops under 20%. "
         .. "The game works this out itself; the addon keeps its combat text running unseen to hear it.", ApplyBlizzard)
@@ -351,12 +353,13 @@ function ns.CreateOptions(FFT)
     Dropdown("font", "Font", "The font of your damage and healing numbers, over nameplates or in the scrolling area.", FONTS)
     Dropdown("outline", "Outline", nil, OUTLINES)
     Slider("size", "Text size", nil, 8, 40, 1, "%d")
-    Slider("critScale", "Critical size", "Critical hits and heals, relative to the text size.", 1, 2.5, 0.1, "%.1fx")
+    Slider("critScale", "Critical size", "Critical hits and heals, relative to the text size. "
+        .. "A sticky crit bursts in bigger than this, then settles smaller.", 1, 2.5, 0.1, "%.1fx")
     Slider("glancingScale", "Glancing size", "Your glancing blows, relative to the text size. "
         .. "The game's own combat text uses 0.75; 1.0 shows them at normal size.", 0.5, 1, 0.05, "%.2fx")
     Slider("tickScale", "Tick size", "Your damage-over-time ticks, relative to the text size, set apart "
         .. "from direct hits. 1.0 shows them at normal size.", 0.5, 1, 0.05, "%.2fx")
-    Slider("interruptScale", "Interrupt size", "\"Interrupted\", relative to the text size.", 0.5, 2.5, 0.1, "%.1fx")
+    Slider("interruptScale", "Interrupt size", "\"Interrupted\" and \"BONK!\", relative to the text size.", 0.5, 2.5, 0.1, "%.1fx")
     Checkbox("markBlocked", "Mark blocked hits", "Partially blocked hits read \"123 (Block)\", as in the "
         .. "game's own combat text: yours on enemies and theirs on you. The game doesn't report the amount blocked.")
     Checkbox("shortNumbers", "Abbreviate large numbers", "12,345 is shown as 12.3K.")
@@ -366,6 +369,10 @@ function ns.CreateOptions(FFT)
     Dropdown("style", "Animation", nil, STYLES)
     Slider("duration", "Duration", "How long each number stays on screen.", 0.5, 3, 0.1, "%.1fs")
     Slider("distance", "Scroll distance", nil, 10, 120, 5, "%d")
+    Checkbox("stickyCrits", "Sticky crits", "Critical hits and heals burst in big, shrink and hold still "
+        .. "while the other numbers scroll by, a new one over the last: over nameplates, in the scrolling area "
+        .. "and at the incoming position. Ticks scroll as before.")
+    Slider("stickyTime", "Sticky crit time", "How long a sticky crit stays.", 1, 3, 0.1, "%.1fs")
     Slider("offsetY", "Nameplate offset", "Height above the nameplate.", 0, 60, 2, "%d")
     Preview()
 

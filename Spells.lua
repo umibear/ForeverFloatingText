@@ -487,7 +487,8 @@ local SEARING_TOTEM, SEARING_ATTACK = 3599, 3606
 -- Traps of FACTS: their hits come when a mob walks in, and go on from there
 local TRAPS = {13812, 14298} -- Explosive Trap, Immolation Trap
 -- Cast there and never a damage event: no number is theirs, only a miss. 10 casts or more each, but Fear, Hex of
--- Weakness, Mind Soothe, Pick Pocket, Premeditation and Sap 4 to 8 (added with Purge, 67 casts, 1.32.0)
+-- Weakness, Mind Soothe, Pick Pocket, Premeditation and Sap 4 to 8 (added with Purge, 67 casts, 1.32.0).
+-- Stun is a weapon's proc: 75 in the author's logs, none with damage (1.33.0)
 local NO_DAMAGE = {
     [8983] = true, -- Bash
     [2094] = true, -- Blind
@@ -524,6 +525,7 @@ local NO_DAMAGE = {
     [8012] = true, -- Purge
     [20066] = true, -- Repentance
     [11297] = true, -- Sap
+    [23454] = true, -- Stun
     [11597] = true, -- Sunder Armor
     [355] = true, -- Taunt
     [20549] = true, -- War Stomp

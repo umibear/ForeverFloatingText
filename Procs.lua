@@ -747,7 +747,18 @@ local COST_SPELLS = 6      -- the spells last cast whose mana cost is watched
 local CLEAR_PROOF = {
     DRUID = {frees = {774, 8921}, never = {2782, 2893}}, -- Rejuvenation, Moonfire; Remove Curse, Abolish Poison
 }
-local clear = {spells = {}} -- spells: {id, name, max = the highest mana cost read}, newest first
+-- (1.33.0) Those buffs told a shaman's falsely: in the author's 2026-12-26 battleground logs with the
+-- game's file 4 of 10 "Clearcasting!" had none, one as "Preparation" came (91380.237), three as "The Quick
+-- and the Dead" did, back up at a graveyard. So a spell Clearcasting never frees, at no cost now, says
+-- everything is free. In the 50 game files Ghost Wolf was paid 17 of 17 times with Clearcasting on, free 15 of
+-- 15 under those buffs, paid 252 of 252 otherwise; Stormstrike paid 106 of 106 with it.
+-- A mage's were paid with it too, Blink 9 of 9 and Counterspell 7 of 7 (not in a file under those buffs).
+local CLEAR_NEVER = {
+    SHAMAN = {1238640, 17364}, -- Ghost Wolf, Stormstrike
+    MAGE = {1953, 2139},       -- Blink, Counterspell
+}
+-- spells: {id, name, max = the highest mana cost read}, newest first; never: {id, max}, by CLEAR_NEVER
+local clear = {spells = {}, never = {}}
 
 -- Your class's Clearcasting: its spell ID and name; false for a class without one, nil while the
 -- class isn't known. An ID counts only when the game gives it the name it gives 16246.
@@ -759,6 +770,7 @@ local function ClearSpell()
     local name = id and Plain(C_Spell.GetSpellName(id))
     if type(name) ~= "string" or name ~= Plain(C_Spell.GetSpellName(CLEARCASTING)) then id, name = false, nil end
     clear.id, clear.name = id, name
+    for i, s in ipairs(id and CLEAR_NEVER[class] or {}) do clear.never[i] = {id = s} end
     local proof = id and CLEAR_PROOF[class]
     if proof then
         clear.proof = {never = proof.never}
@@ -789,6 +801,21 @@ local function ProofFree()
     end
     if costly then return false end
     return nil
+end
+
+-- (1.33.0) By CLEAR_NEVER: the spell that says everything is free now, or nil. Only one read at a
+-- cost before: one that never had any says nothing.
+local function AllFree()
+    local all
+    for _, s in ipairs(clear.never) do
+        local cost = ManaCost(s.id)
+        if cost and cost > 0 then
+            s.max = cost
+        elseif cost == 0 and s.max then
+            all = all or s.id
+        end
+    end
+    return all
 end
 
 -- Whether the game hides this buff from addons now: true / false, nil when it doesn't say
@@ -892,13 +919,18 @@ local function ClearLook()
         local p = ProcSpell()
         if p and p.name ~= spell.name and ManaCost(p.id) == 0 then free, byId = true, p end
     end
+    if not clear.proof then
+        all = AllFree() -- asked at each look: it learns the costs too
+        if all and free then free = false else all = nil end
+    end
     if ns.IsLogging and ns.IsLogging() then
         local what = ""
         if spell then
             what = (" (%s 0, was %s; %s)"):format(spell.name, tostring(spell.max),
-                second and ("%s 0, was %s"):format(second.name, tostring(second.max))
+                all and ("everything is free, spell %d too: not told"):format(all)
+                or second and ("%s 0, was %s"):format(second.name, tostring(second.max))
                 or byId and ("%s 0, asked by its ID"):format(byId.name)
-                or clear.proof and (all and ("everything is free, spell %d too: not told"):format(all) or "asked by its ID")
+                or clear.proof and "asked by its ID"
                 or "one spell alone: not told")
         end
         local line = ("%s: its buff (%s) hidden by the game %s, on you %s; %s cost no mana %s%s"):format(

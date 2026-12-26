@@ -839,7 +839,8 @@ events:RegisterEvent("SPELL_ACTIVATION_OVERLAY_GLOW_HIDE")
 events:SetScript("OnEvent", function(_, event, spellID)
     local glow = event:find("GLOW") ~= nil
     if event:find("HIDE$") then
-        if event == "SPELL_ACTIVATION_OVERLAY_HIDE" and Logging() then
+        -- (1.33.0) not one that names no spell: 1,519 of a battleground recording's 11,271 lines
+        if event == "SPELL_ACTIVATION_OVERLAY_HIDE" and Logging() and (ns.IsSecret(spellID) or spellID ~= nil) then
             Log("overlay off: spell %s (%s)", ns.S(spellID), ns.S(Plain(spellID) and C_Spell.GetSpellName(spellID)))
         end
         if FFT.HighlightHide then FFT:HighlightHide(spellID, glow) end

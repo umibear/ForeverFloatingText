@@ -36,6 +36,8 @@ FFT.DEFAULTS = {
     distance = 40,
     offsetY = 10,
     style = "up",          -- "up" or "fountain"
+    stickyCrits = true,    -- (1.33.0) crits burst in, settle and hold still, wherever they show (FFT.StickyStep)
+    stickyTime = 1.7,      -- for this long, seconds
     schoolColors = true,
     showMisses = false,
     shortNumbers = true,
@@ -72,6 +74,7 @@ FFT.DEFAULTS = {
     showStormstrikeReset = true, -- (1.28.0) "Stormstrike!" when a dodge resets its cooldown
     showWindfury = true,    -- (1.30.1) "Windfury!" when a Windfury proc's first attack is shown as yours
     showHandOfJustice = true, -- (1.31.39) "Hand of Justice!" when the trinket gives you an extra attack
+    showStunProc = true, -- (1.33.0) "BONK!" over the enemy your weapon's proc stuns (FFT.OnStunProc)
     showLowWarnings = true, -- (1.28.7) "Health Low" / "Mana Low" (the game's words) at the alerts spot
     alertsX = 0,
     -- (1.30.4) 240, was 120: a mob in melee range has its plate mid-screen and its numbers rose
@@ -624,11 +627,44 @@ function FFT:TestNames()
     Print("fonts for other alphabets: " .. FFT.FontsStatus())
 end
 
+-- (1.33.0) Sticky crits: a crit bursts in big where the other numbers of its place (a nameplate or a
+-- fixed spot) start, over them, shrinks and holds still there. Damage, heals and what
+-- happens to you. Several overlap: each newer one drawn over the others, on the lowest step no crit
+-- there is on (over half its settled height up), so an older one is still seen behind it. Not for
+-- ticks (opts.tick): they stay small and scroll.
+FFT.STICKY_STEPS = 4
+FFT.STICKY_BURST = 1.55 -- its size at first, of the critical size; for 0.12 s, then it shrinks until 0.4 s
+-- its size at this age, of the critical size: settled at three quarters, but never under a plain number's
+function FFT.StickyScale(age)
+    local settled = math.max(0.75, math.min(1, 1 / (db.critScale or 1)))
+    if age >= 0.4 then return settled, true end
+    return FFT.STICKY_BURST - (FFT.STICKY_BURST - settled) * math.max(0, age - 0.12) / 0.28
+end
+-- the step (0 the lowest) and the layer over the others'; all steps taken: the oldest's. key: its place
+function FFT.StickyStep(plate, key)
+    local taken, layer, oldest = {}, 0, nil
+    for _, t in ipairs(active) do -- oldest first
+        if t.sticky and t.plate == plate and t.stickyKey == key then
+            taken[t.sticky] = true
+            layer = math.max(layer, t.layer)
+            oldest = oldest or t.sticky
+        end
+    end
+    local step = oldest or 0
+    for i = 0, FFT.STICKY_STEPS - 1 do
+        if not taken[i] then step = i break end
+    end
+    return step, math.min(layer + 1, 7) -- 7: the highest the game has
+end
+
 -- plate: a nameplate frame, or nil for mid-screen (test mode)
 -- opts (optional): fmt + args for SetFormattedText (takes hidden values too),
 --   anchorX/anchorY for a fixed spot on screen, key to stack texts by, scale for the size,
---   font/outline/size to use instead of the main text settings
+--   font/outline/size to use instead of the main text settings, tick: a crit that isn't to stick
 function FFT:Show(plate, text, color, crit, opts)
+    local key = plate or (opts and opts.key) or holder
+    local step, layer = nil, 0
+    if crit and db.stickyCrits and not (opts and opts.tick) then step, layer = FFT.StickyStep(plate, key) end
     local t = GetText(plate == nil)
     local font = opts and opts.font or db.font
     local outline = opts and opts.outline or db.outline
@@ -644,23 +680,26 @@ function FFT:Show(plate, text, color, crit, opts)
     else
         t:SetText(text)
     end
-    t:SetTextScale(1)
+    t:SetTextScale(step and FFT.STICKY_BURST or 1)
     t:SetAlpha(1)
     t.uses = (t.uses or 0) + 1 -- (1.31.9) Spots.lua SpotText: still the same text? (GetText can be hidden)
     if opts and opts.anchorX then t.anchorX, t.anchorY = opts.anchorX, opts.anchorY end
 
+    -- a sticky one counts too, though it has its step: a number right after it starts above it
     local now = GetTime()
-    local key = plate or (opts and opts.key) or holder
     local r = plateRecent[key]
     if r and now - r.t < 0.25 then r.n = r.n + 1 else r = {n = 0}; plateRecent[key] = r end
     r.t = now
+    t.sticky, t.stickyKey = step, key
+    if (t.layer or 0) ~= layer then t:SetDrawLayer("OVERLAY", layer) end -- texts are used again: back to 0 too
+    t.layer = layer
 
     t.plate = plate
     t.age = 0
     t.crit = crit
     t.popping = crit and true or false -- its size still to be put back after the crit pop
     t.x0 = math.random(-15, 15)
-    t.y0 = (plate and db.offsetY or 0) + (r.n % 4) * base * 0.9
+    t.y0 = (plate and db.offsetY or 0) + (step and step * base * 0.85 or (r.n % 4) * base * 0.9)
     t.dir = (math.random(0, 1) == 0) and -1 or 1
     t:Show()
     table.insert(active, t)
@@ -671,7 +710,9 @@ end
 
 function FFT:Position(t, p)
     local x, y = t.x0, t.y0
-    if db.style == "fountain" then
+    if t.sticky then
+        -- holds still
+    elseif db.style == "fountain" then
         x = x + t.dir * p * db.distance * 0.8
         y = y + math.sin(p * math.pi) * db.distance * 0.6 + p * db.distance * 0.2
     else
@@ -695,14 +736,18 @@ local function Animate(_, elapsed)
     for i = #active, 1, -1 do
         local t = active[i]
         t.age = t.age + elapsed
-        local p = t.age / duration
+        local p = t.age / (t.sticky and db.stickyTime or duration)
         if p >= 1 then
             table.remove(active, i)
             Release(t)
         else
             FFT:Position(t, p)
             if t.popping then
-                if t.age < 0.15 then
+                if t.sticky then
+                    local scale, settled = FFT.StickyScale(t.age)
+                    t:SetTextScale(scale)
+                    if settled then t.popping = false end
+                elseif t.age < 0.15 then
                     t:SetTextScale(1 + 0.6 * (1 - t.age / 0.15)) -- crit pop
                 else
                     t:SetTextScale(1)
@@ -786,8 +831,11 @@ local function HitOpts(hit, opts)
     -- direct hits, as asked 2026-12-09. A crit tick takes 3/4 of the crit bonus: with crits at 2x and
     -- ticks at 0.8x, 1.4x (the full bonus made it 1.6x, "a bit too big" in game)
     local ts = db.tickScale or 1
-    if hit.periodic and ts ~= 1 then
+    if hit.periodic then
         opts = opts or {}
+        opts.tick = true -- (1.33.0) its crit doesn't stick
+    end
+    if hit.periodic and ts ~= 1 then
         local cs = db.critScale or 1
         if hit.crit and cs > 1 then ts = ts * (1 + 0.75 * (cs - 1)) / cs end
         opts.scale = (opts.scale or 1) * ts
@@ -1550,6 +1598,7 @@ function FFT:OnOwnCast(spellID, castGUID)
     local plate = FFT.TargetPlate()
     local at = plate and plates[plate]
     Log("your cast %s%s", name, at and at.unit and (" at " .. at.unit) or "") -- (1.28.0) the target, for replays
+    if spellID == FFT.STUN_PROC then FFT.OnStunProc(plate) end
     FFT:NoteOwnAction()
     ownCasts[#ownCasts + 1] = {t = now, name = name, plate = plate, sent = sent, spell = spellID} -- (1.31.62) spell: its icon (not `id`: ClogDecide tells minion casts by that)
     ownCasts[#ownCasts].guid, ownCasts[#ownCasts].epoch = FFT.TargetMark() -- (1.31.22) whom it was at (FFT.Adopt)
@@ -4757,12 +4806,21 @@ local function ProcLinesAt(t, now)
     for _, p in ipairs(clogPending) do
         if p.now >= t - SAME_FRAME and p.now - t <= CLOG_WINDOW then return nil end
     end
-    local k, paid = 0, 0
+    local k, paid, direct = 0, 0, false
     for _, x in ipairs(clogMsgs) do
+        -- (1.33.0) a frame with nothing but ticks' (or a damage shield's) lines holds no proc: a Flame
+        -- Shock tick on a player with no nameplate, 0.013 s after a swing at another, had its unused line
+        -- taken for Windfury's, whose second attack and the swing's own hit were then dropped (the
+        -- author's 2026-12-26 battleground log, 92104.835). With a direct line in the frame every line
+        -- counts: a tick's hit may take that one and leave its own for Windfury's. So does a tick's line
+        -- when a Windfury hit was taken in its frame: that was the tick's, physical too (an item's bleed).
+        if x.extraAt and math.abs(x.extraAt - t) <= SAME_FRAME then direct = true end
         if x.kind == "damage" and math.abs(x.t - t) <= SAME_FRAME then
+            if not x.periodic and not x.shield then direct = true end
             if not x.used or x.extra then k = k + 1 elseif x.byAir then paid = paid + 1 end
         end
     end
+    if not direct then return 0 end
     -- (1.29.1) a totem line in this frame that its own hit already took has paid what the totem
     -- owed: the 2026-11-10 19:58 log, 34190.284, Stormstrike with two Windfury lines and Searing
     -- Totem's line in one frame, the totem's hit took its line 0.069 s later, and Windfury's second
@@ -5100,7 +5158,9 @@ local function BuildHit(action, flag, amount, school)
     if not action then return nil end
 
     if action == "WOUND" then
-        if Plain(amount) == 0 then
+        -- (1.33.0) ABSORB: all of it absorbed, the amount a hidden 0 (a partly absorbed hit has no flag:
+        -- the author's 2026-12-26 battleground log with the game's file). Its line is a miss line.
+        if Plain(amount) == 0 or flag == "ABSORB" then
             if not db.showMisses then return nil end
             return {text = flag and _G[flag] or MISS, color = Color("colorMiss"), miss = true, school = Plain(school)}
         end
@@ -5197,6 +5257,25 @@ function FFT:OnThreatUpdate(unit)
     end
 end
 
+function FFT.ShowInterrupted(plate)
+    local at, o = FFT.DamagePlace(plate, {scale = db.interruptScale}) -- (1.30.0) or at the damage spot
+    FFT:Show(at, INTERRUPTED or "Interrupted", Color("colorInterrupt"), false, o)
+end
+
+-- (1.33.0) The Unstoppable Force's proc, a 1 s stun: a cast of yours (UNIT_SPELLCAST_SUCCEEDED for
+-- "player"), so never another player's. The author's three battlegrounds of 2026-12-26 with the game's
+-- file: 12 such casts for the author's 12 stuns, each on the plate of the one stunned, and none for the 46
+-- other players' stuns there. By the spell's ID, not its name: other stuns are named "Stun" too
+-- (20170, 429147). So the weapon itself needn't be looked at.
+FFT.STUN_PROC = 23454
+function FFT.OnStunProc(plate)
+    local on = db.showStunProc and plate ~= nil
+    Log("stun proc (text %s)", on and "shown" or "off")
+    if not on then return end
+    local at, o = FFT.DamagePlace(plate, {scale = db.interruptScale})
+    FFT:Show(at, "BONK!", Color("colorAlert"), false, o)
+end
+
 -- A mob's cast was interrupted. The game hides who did it (interruptedBy is secret for
 -- mobs), so it's yours if you finished a cast just now and the mob is your target or
 -- one you just hit.
@@ -5220,20 +5299,47 @@ function FFT:OnInterrupted(unit)
                 return Log("%s interrupted: not yours (no interrupt line of yours)", unit)
             end
             Log("%s interrupted: yours (Combat Log line, %+.3fs)", unit, d)
-            if plates[plate] == st and plate:IsShown() then
-                local at, o = FFT.DamagePlace(plate, {scale = db.interruptScale}) -- (1.30.0) or at the damage spot
-                self:Show(at, INTERRUPTED or "Interrupted", Color("colorInterrupt"), false, o)
-            end
+            if plates[plate] == st and plate:IsShown() then FFT.ShowInterrupted(plate) end
         end)
         return
     end
     local mine = now - lastCast <= INTERRUPT_WINDOW
         and (plate == FFT.TargetPlate() or (st and st.lastMine and now - st.lastMine <= 1))
     Log("%s interrupted, your last cast %.2fs ago: %s", unit, now - lastCast, mine and "yours" or "not yours")
-    if mine then
-        local at, o = FFT.DamagePlace(plate, {scale = db.interruptScale})
-        self:Show(at, INTERRUPTED or "Interrupted", Color("colorInterrupt"), false, o)
-    end
+    if mine then FFT.ShowInterrupted(plate) end
+end
+
+-- (1.33.0) An interrupted channel (Mind Flay) sends UNIT_SPELLCAST_CHANNEL_STOP, never _INTERRUPTED; so
+-- does one that ran out, then with no interruptedBy (Blizzard's CastingBarFrame.lua: complete =
+-- interruptedBy == nil). In the author's 2026-12-26 battleground log 3 of 3 interrupted Mind Flays
+-- brought an interrupt line and no text. Who did it may be hidden, so only that line says it's yours:
+-- without the Combat Log nothing is shown. Decided just after OnInterrupted, whose cast takes the line
+-- first; with several channels ending in that moment, only the one on the mob your cast was at.
+FFT.channelStops = {}
+function FFT:OnChannelStop(unit, interruptedBy)
+    if not (db.enabled and db.showInterrupts) then return end
+    if IsSecret(unit) or type(unit) ~= "string" or not unit:find("^nameplate") then return end
+    if not IsSecret(interruptedBy) and interruptedBy == nil then return end -- it ran out
+    if not (self:ClogActive() and self:ClogKindsKnown()) then return end
+    local plate = PlateOf(unit)
+    if not plate or Plain(UnitCanAttack("player", unit)) == false then return end
+    local now, st, stops = GetTime(), plates[plate], FFT.channelStops
+    while stops[1] and now - stops[1].t > 1 do table.remove(stops, 1) end
+    stops[#stops + 1] = {t = now, plate = plate}
+    C_Timer.After(CLOG_WINDOW + 0.02, function()
+        local others, atIt = false, false
+        for _, x in ipairs(stops) do
+            if x.plate ~= plate and math.abs(x.t - now) <= CLOG_WINDOW then others = true end
+        end
+        for _, c in ipairs(ownCasts) do
+            if c.plate == plate and math.abs(c.t - now) <= CLOG_WINDOW then atIt = true end
+        end
+        if others and not atIt then return Log("%s's channel stopped, another's too: can't tell which", unit) end
+        local d = self:ClogTakeInterruptLine(now)
+        if not d then return Log("%s's channel stopped: not yours (no interrupt line of yours)", unit) end
+        Log("%s's channel interrupted: yours (Combat Log line, %+.3fs)", unit, d)
+        if plates[plate] == st and plate:IsShown() then FFT.ShowInterrupted(plate) end
+    end)
 end
 
 ------------------------------------------------------------------------
@@ -5276,6 +5382,7 @@ function FFT:Test()
             FFT:Show(at, DODGE, Color("colorMiss"), false, opts)
         end)
     end
+    if db.showStunProc and plate then C_Timer.After((#samples + 1) * 0.25, function() FFT.OnStunProc(plate) end) end
     if db.showHeals and FFT.TestHeals then FFT:TestHeals() end
     if db.showIncoming and FFT.TestIncoming then FFT:TestIncoming() end
     if db.showAlerts and FFT.TestAlerts then FFT:TestAlerts() end
@@ -5479,8 +5586,11 @@ events:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player")
 -- Your minions' casts come for their own units (nameplateN, pet), so this listens to all units
 local minionEvents = CreateFrame("Frame")
 minionEvents:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
-minionEvents:SetScript("OnEvent", function(_, _, unit, _, spellID)
-    if db and db.enabled and not IsSecret(unit) and unit ~= "player" then FFT:OnMinionCast(unit, spellID) end
+minionEvents:RegisterEvent("UNIT_SPELLCAST_CHANNEL_STOP") -- (1.33.0) a mob's channel, perhaps interrupted
+minionEvents:SetScript("OnEvent", function(_, event, unit, _, spellID, interruptedBy)
+    if not (db and db.enabled) or IsSecret(unit) or unit == "player" then return end
+    if event == "UNIT_SPELLCAST_CHANNEL_STOP" then return FFT:OnChannelStop(unit, interruptedBy) end
+    FFT:OnMinionCast(unit, spellID)
 end)
 
 events:SetScript("OnEvent", function(_, event, ...)

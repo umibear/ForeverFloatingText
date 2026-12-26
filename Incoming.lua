@@ -48,7 +48,8 @@ function FFT:OnIncoming(action, flag, amount, school, pet)
     Log("%s %s %s %s school %s", pet and "pet" or "player", action, S(flag), S(amount), S(school))
 
     if action == "WOUND" then
-        if Plain(amount) == 0 then
+        -- (1.33.0) ABSORB: all of it absorbed; the amount, a 0, may be hidden and was drawn "-0"
+        if Plain(amount) == 0 or flag == "ABSORB" then
             -- an attack that did nothing: the flag says how, else it missed
             ShowWord((flag and _G[flag]) or MISS, pet)
             return
@@ -124,7 +125,9 @@ function FFT:ShowReceivedHeal(amount, flag, at)
         self:Show(nil, nil, FFT.Color("colorHeal"), crit, Options("+%s [%s]", {ns.FormatAmount(amount), name}))
     else
         if db.showHealerNames then Log("  no healer's name (%s)", why or ((count or 0) .. " feed heals with it")) end
-        self:Show(nil, nil, FFT.Color("colorHeal"), crit, Options("+%s", {ns.FormatAmount(amount)}))
+        local opts = Options("+%s", {ns.FormatAmount(amount)})
+        opts.tick = why == "a tick" -- (1.33.0) known only with the names on; its crit doesn't stick
+        self:Show(nil, nil, FFT.Color("colorHeal"), crit, opts)
     end
 end
 

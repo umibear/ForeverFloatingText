@@ -3682,6 +3682,53 @@ Test("Clearcasting by its buff where the game doesn't hide that one; a hidden bu
     C_Secrets, C_UnitAuras = nil, nil
 end)
 
+-- (1.33.0) the author's 2026-12-26 battleground logs: 91380.237 "Preparation" ("Earth Shock 0, was 248;
+-- Stormstrike 0, was 122"), 94388.200 back up at a graveyard ("Ghost Wolf 0, was 100; Lesser Healing Wave 0")
+Test("a shaman's Clearcasting isn't told when everything is free (before a battleground, back up at a graveyard)", function()
+    NewGame()
+    Shaman()
+    SIM.spells[16246] = {name = "Clearcasting"}
+    SIM.spells[10447] = {name = "Flame Shock", harmful = true}
+    local cost = {[8042] = 105, [10447] = 160, [1238640] = 100, [17364] = 122}
+    Costs(cost)
+    local function Free(ids, v) for _, id in ipairs(ids) do cost[id] = v or 0 end; HiddenAdd() end
+    local function Back() cost[8042], cost[10447], cost[1238640], cost[17364] = 105, 160, 100, 122; HiddenRemove() end
+    At(1, function() Cast(8042) end)
+    At(1.2, function() Cast(10447) end)
+    At(3, function() Free({8042, 10447, 1238640, 17364}) end) -- everything; Ghost Wolf not cast lately
+    Run(4)
+    Eq(ClearAlerts(), 0, "everything free: not told")
+    Ok(table.concat(ForeverFloatingTextLog.lines, " "):find("everything is free, spell 1238640", 1, true), "and the log says so")
+    At(5, Back)
+    At(7, function() Free({8042, 10447}) end) -- Clearcasting
+    Run(8)
+    Eq(ClearAlerts(), 1, "a real one after it: told")
+    At(9, Back)
+    At(11, function() cost[1238640] = nil; Free({8042, 10447, 17364}) end) -- Ghost Wolf's cost not given
+    Run(12)
+    Eq(ClearAlerts(), 1, "Stormstrike says it too")
+    At(13, Back)
+    -- the buff that frees everything ends as Clearcasting comes (the 91380 log's file, 09:05:07.565)
+    At(15, function() Free({8042, 10447, 1238640, 17364}) end)
+    At(17, function() cost[1238640], cost[17364] = 100, 122; HiddenRemove(); HiddenAdd() end)
+    Run(18)
+    Eq(ClearAlerts(), 2, "Clearcasting as it ends: told")
+end)
+
+Test("a spell that never cost mana doesn't say everything is free", function()
+    NewGame()
+    Shaman()
+    SIM.spells[16246] = {name = "Clearcasting"}
+    SIM.spells[10447] = {name = "Flame Shock", harmful = true}
+    local cost = {[8042] = 105, [10447] = 160, [1238640] = 0}
+    Costs(cost)
+    At(1, function() Cast(8042) end)
+    At(1.2, function() Cast(10447) end)
+    At(3, function() cost[8042], cost[10447] = 0, 0; HiddenAdd() end)
+    Run(4)
+    Eq(ClearAlerts(), 1, "told")
+end)
+
 -- (1.32.3) the author's 2026-12-23 log with the game's file: 2 of 6 told, as a form's own attacks cost no
 -- mana and pushed the mana spells out of the six watched
 Test("a druid's Clearcasting is told in a form, by two spells asked by ID; not when everything is free", function()
@@ -6221,6 +6268,368 @@ Test("a text with another alphabet's letters is set with that alphabet's file, e
     Eq(FileFor("Fonts\\ARIALN.TTF", KO), "Fonts\\ARIALN.TTF", "a Korean name: the chosen file, as before")
     Eq(#LogLines("korean Fonts\\2002.TTF (the game can't use it)"), 1, "logged")
     CreateFontFamily = nil
+end)
+
+------------------------------------------------------------------------
+-- (1.33.0) the author's 2026-12-26 battleground log
+------------------------------------------------------------------------
+local function InterruptedAt() -- the plates that said "Interrupted", in order
+    local list = {}
+    for _, s in ipairs(G.shown) do
+        if s.text == "Interrupted" then
+            for u, info in pairs(SIM.units) do if info.plate and info.plate == s.plate then list[#list + 1] = u end end
+        end
+    end
+    return table.concat(list, " ")
+end
+local function ChannelStop(unit, by) SIM.Fire("UNIT_SPELLCAST_CHANNEL_STOP", unit, "Cast-3-channel", 15407, by) end
+local function ShockLines() Line("SPELL_DAMAGE"); Hit("nameplate1", 8); Line("SPELL_INTERRUPT") end
+
+Test("a channel you interrupt says \"Interrupted\"; one that ran out or another player cut doesn't", function()
+    NewGame()
+    At(1, function() Cast(8042); ShockLines(); ChannelStop("nameplate1", SIM.Secret("Player-1-0001")) end) -- 90967.370
+    Run(2)
+    Eq(InterruptedAt(), "nameplate1", "yours")
+    At(3, function() ChannelStop("nameplate1", SIM.Secret("Player-1-0002")) end)
+    Run(4)
+    Eq(InterruptedAt(), "nameplate1", "another player's: no line of yours")
+    At(5, function() Cast(8042); ShockLines(); ChannelStop("nameplate2", nil) end)
+    Run(6)
+    Eq(InterruptedAt(), "nameplate1", "it ran out as you interrupted something else")
+    ForeverFloatingTextDB.showInterrupts = false
+    At(7, function() Cast(8042); ShockLines(); ChannelStop("nameplate1", SIM.Secret("Player-1-0001")) end)
+    Run(8)
+    Eq(InterruptedAt(), "nameplate1", "off")
+end)
+
+Test("channels stopping in one moment: \"Interrupted\" on the one your cast was at, once; a cast you interrupted goes first", function()
+    NewGame()
+    At(1, function()
+        ChannelStop("nameplate2", SIM.Secret("Player-1-0002"))
+        Cast(8042); ShockLines(); ChannelStop("nameplate1", SIM.Secret("Player-1-0001"))
+    end)
+    Run(2)
+    Eq(InterruptedAt(), "nameplate1", "your cast's mob")
+    At(3, function()
+        ChannelStop("nameplate1", SIM.Secret("Player-1-0002"))
+        Line("SPELL_INTERRUPT"); SIM.Fire("UNIT_SPELLCAST_INTERRUPTED", "nameplate2", "Cast-3-x", 133, SIM.Secret("Player-1-0001"))
+    end)
+    Run(4)
+    Eq(InterruptedAt(), "nameplate1 nameplate2", "the cast's, not the channel's")
+end)
+
+Test("a hit all absorbed says \"Absorb\", yours and on you, its hidden 0 not drawn; a partly absorbed one its number", function()
+    NewGame({db = {showMisses = true}})
+    ABSORB = "Absorb"
+    At(1, function() Cast(8042); Line("SPELL_MISSED", "ABSORB"); Hit("nameplate1", 8, "ABSORB", 0) end) -- 91216.845
+    At(3, function() Hit("player", 1, "ABSORB", 0) end)
+    Run(4)
+    local texts = {}
+    for _, s in ipairs(G.shown) do
+        if s.key ~= "alerts" then texts[#texts + 1] = tostring(s.text) .. (#s.args > 0 and "(" .. tostring(s.args[1]) .. ")" or "") end
+    end
+    Eq(table.concat(texts, " | "), "Absorb | Absorb", "both, no 0")
+    local before = #G.shown
+    At(5, function() Cast(8042); Line("SPELL_DAMAGE"); Hit("nameplate1", 8, "", 70) end)
+    Run(6)
+    Eq(#G.shown, before + 1, "the partly absorbed one's number")
+    Ok(G.shown[before + 1].text ~= "Absorb", "not a word")
+    ABSORB = nil
+end)
+
+Test("a DoT tick's line just after a swing isn't a Windfury proc: the real one's attacks and the swing are shown (92104.835)", function()
+    NewGame({db = {swingAnims = Learned0327()}}); Shaman(true)
+    SIM.FRAME = 1 / 150 -- the log's frames: the tick in one of its own
+    At(1, function() Swing(2.77) end)
+    At(1.013, function() Line("SPELL_PERIODIC_DAMAGE") end) -- on a player with no nameplate
+    At(1.044, function() Line("SPELL_DAMAGE"); Line("SPELL_DAMAGE"); Line("SPELL_DAMAGE"); Hit() end) -- the totem's, and two
+    At(1.262, function() Hit() end)
+    At(1.536, function() Hit() end)
+    At(1.898, function() Hit("nameplate1", 1, "CRITICAL") end)
+    Run(3)
+    Eq(#Decisions("show"), 4, "all four of yours")
+    Eq(#Decisions("drop"), 0, "none dropped")
+end)
+
+Test("a weapon's Stun proc in a spell's frame doesn't cost the hit its icon", function()
+    NewGame({db = {showStunProc = false}}); As("SHAMAN")
+    SIM.spells[17364] = {name = "Stormstrike", harmful = true, icon = 1041}
+    SIM.spells[23454] = {name = "Stun", harmful = true, icon = 1042}
+    At(1, function() Cast(17364); Cast(23454, true); Line("SPELL_DAMAGE"); Hit() end)
+    Run(2)
+    Eq(ShownFmts(), "|T1041:0|t %s", "Stormstrike's icon")
+end)
+
+Test("an ended glow that names no spell isn't logged; one with a spell is", function()
+    NewGame()
+    SIM.Fire("SPELL_ACTIVATION_OVERLAY_HIDE", nil)
+    Eq(#LogLines("overlay off"), 0, "no spell")
+    SIM.Fire("SPELL_ACTIVATION_OVERLAY_HIDE", 8042)
+    Eq(#LogLines("overlay off"), 1, "a spell")
+end)
+
+Test("\"BONK!\" over the enemy your weapon's proc stuns: once a proc, by its spell's ID, not when off", function()
+    NewGame()
+    SIM.spells[23454] = {name = "Stun", harmful = true}
+    SIM.spells[20170] = {name = "Stun", harmful = true}
+    local function Bonks()
+        local list = {}
+        for _, s in ipairs(G.shown) do
+            if s.text == "BONK!" then
+                for u, info in pairs(SIM.units) do if info.plate and info.plate == s.plate then list[#list + 1] = u end end
+            end
+        end
+        return table.concat(list, " ")
+    end
+    At(1, function() Cast(23454, true); Swing(3.60) end) -- 94739.708
+    At(1.46, function() Hit() end)
+    Run(2)
+    Eq(Bonks(), "nameplate1", "over your target")
+    Eq(Count(Decisions("show"), "your swing"), 1, "the swing's own number too")
+    At(3, function() Cast(20170, true) end)
+    At(3.5, function() SIM.Fire("UNIT_SPELLCAST_SUCCEEDED", "nameplate2", "Cast-3-other", 23454) end)
+    Run(4)
+    Eq(Bonks(), "nameplate1", "another stun of yours, and another player's proc: none")
+    At(5, function() SIM.target = "nameplate2"; SIM.Fire("PLAYER_TARGET_CHANGED"); Cast(23454, true) end)
+    Run(6)
+    Eq(Bonks(), "nameplate1 nameplate2", "over the new target")
+    ForeverFloatingTextDB.showStunProc = false
+    At(7, function() Cast(23454, true) end)
+    Run(8)
+    Eq(Bonks(), "nameplate1 nameplate2", "off")
+end)
+
+-- (1.33.0) sticky crits: each text drawn, with where it is and its size
+local function Drawn()
+    local list = {}
+    local show = G.FFT.Show
+    G.FFT.Show = function(...)
+        local t = show(...)
+        t.SetPoint = function(self, point, _, _, x, y) self.at = {point, x, y} end
+        t.SetTextScale = function(self, scale) self.scaled = scale end
+        list[#list + 1] = t
+        return t
+    end
+    return list
+end
+local function Up(list) -- the crits still up: their plate, step and layer, oldest first
+    local out = {}
+    for _, t in ipairs(list) do
+        if t:IsShown() and t.sticky then
+            out[#out + 1] = ("%s:%d/%d"):format(t.plate == SIM.units.nameplate1.plate and "1" or "2", t.sticky, t.layer)
+        end
+    end
+    return table.concat(out, " ")
+end
+local function StickyCrit(t, unit) At(t, function() Cast(8042); Line("SPELL_DAMAGE"); Hit(unit, 8, "CRITICAL") end) end
+
+Test("a crit bursts in over its nameplate, settles and holds still for its own time, while a plain number rises and goes", function()
+    NewGame()
+    local list = Drawn()
+    StickyCrit(1)
+    Run(1.2)
+    SIM.RunOnUpdate(0.1)
+    local crit = list[1]
+    Eq(crit.scaled, 1.55, "big at first")
+    Ok(math.abs(crit.at[2]) <= 15, "where the other numbers start: across")
+    Eq(crit.at[3], ForeverFloatingTextDB.offsetY, "and up")
+    local x, y = crit.at[2], crit.at[3]
+    At(1.5, function() Cast(8042); Line("SPELL_DAMAGE"); Hit("nameplate1", 8) end)
+    Run(2)
+    SIM.RunOnUpdate(0.1)
+    local plain = list[2]
+    local low = plain.at[3]
+    Eq(plain.at[1], "BOTTOM", "a plain number as before")
+    SIM.RunOnUpdate(1.05)
+    Ok(crit.at[2] == x and crit.at[3] == y, "the crit hasn't moved")
+    Ok(plain.at[3] > low + 20, "the plain number rose")
+    Eq(crit.scaled, 0.75, "settled")
+    Eq(plain.scaled, nil, "a plain number keeps its size")
+    Ok(crit:IsShown(), "1.25 s: the crit is up")
+    SIM.RunOnUpdate(0.1)
+    Ok(not plain:IsShown(), "1.25 s: the plain number is gone")
+    Ok(crit:IsShown(), "1.35 s: the crit still up")
+    SIM.RunOnUpdate(0.4)
+    Ok(not crit:IsShown(), "1.75 s: gone")
+end)
+
+Test("sticky crits overlap at one place, each newer one over the others and a step up; each nameplate its own", function()
+    NewGame()
+    local list = Drawn()
+    StickyCrit(1); StickyCrit(1.5); StickyCrit(2)
+    Run(1.2)
+    SIM.RunOnUpdate(0.5)
+    Run(2.3)
+    Eq(Up(list), "1:0/1 1:1/2 1:2/3", "all three up")
+    SIM.RunOnUpdate(0.01)
+    local a, b = list[1].at, list[2].at
+    Ok(b[3] > a[3] and b[3] - a[3] < 0.75 * list[1].__font[2], "a step up, less than their height: they overlap")
+    At(2.4, function() SIM.target = "nameplate2"; SIM.Fire("PLAYER_TARGET_CHANGED") end)
+    StickyCrit(2.6, "nameplate2")
+    Run(2.8)
+    Eq(Up(list), "1:0/1 1:1/2 1:2/3 2:0/1", "another enemy's at its own place")
+    SIM.RunOnUpdate(1.3) -- the first one's time is up, the others' isn't
+    Eq(Up(list), "1:1/2 1:2/3 2:0/1", "gone only when its time is up")
+    At(3, function() SIM.target = "nameplate1"; SIM.Fire("PLAYER_TARGET_CHANGED") end)
+    list[1] = {IsShown = function() end} -- its text is used again
+    StickyCrit(3.2)
+    Run(3.5)
+    Eq(Up(list), "1:1/2 1:2/3 2:0/1 1:0/4", "the next on the free step, over the others")
+end)
+
+Test("a number right after a sticky crit starts above it, a later one at the same place", function()
+    NewGame()
+    local db = ForeverFloatingTextDB
+    local plate = SIM.units.nameplate1.plate
+    local function Show(crit) return G.FFT:Show(plate, "1", {1, 1, 1}, crit) end
+    Run(1)
+    local crit = Show(true)
+    Eq(crit.y0, db.offsetY, "the crit")
+    Eq(Show(false).y0, db.offsetY + 0.9 * db.size, "a number right after it")
+    Run(2)
+    Eq(Show(false).y0, crit.y0, "a later one")
+end)
+
+Test("more crits than steps: the oldest one's step again; a used text is back on the plain numbers' layer", function()
+    NewGame()
+    local plate = SIM.units.nameplate1.plate
+    local function Crit() return G.FFT:Show(plate, "1", {1, 1, 1}, true) end
+    local t
+    for i = 0, 3 do t = Crit(); Eq(t.sticky, i, "step") end
+    t = Crit()
+    Eq(t.sticky, 0, "a fifth on the oldest one's step")
+    for _ = 1, 5 do t = Crit() end
+    Eq(t.layer, 7, "no layer past the game's highest")
+    SIM.RunOnUpdate(2)
+    for _ = 1, 10 do Eq(G.FFT:Show(plate, "1", {1, 1, 1}).layer, 0, "a plain number's") end
+end)
+
+Test("a sticky crit shrinks evenly to three quarters, never under a plain number's size", function()
+    NewGame()
+    local db = ForeverFloatingTextDB
+    db.critScale = 2
+    Eq(G.FFT.StickyScale(0), 1.55, "the burst")
+    Eq(G.FFT.StickyScale(0.12), 1.55, "held a moment")
+    Ok(math.abs(G.FFT.StickyScale(0.26) - 1.15) < 0.001, "halfway")
+    Eq(G.FFT.StickyScale(0.4), 0.75, "settled")
+    db.critScale = 1.25
+    Eq(G.FFT.StickyScale(1), 0.8, "a plain number's size")
+    db.critScale = 1
+    Eq(G.FFT.StickyScale(1), 1, "the same")
+end)
+
+Test("sticky crits: not a tick's, not when off", function()
+    NewGame()
+    local list = Drawn()
+    SIM.spells[8050] = {name = "Flame Shock", harmful = true}
+    At(0.1, function() Cast(8050); Line("SPELL_DAMAGE"); Hit("nameplate1", 4) end)
+    for i = 1, 3 do At(0.1 + 3 * i, function() Line("SPELL_PERIODIC_DAMAGE"); Hit("nameplate1", 4, "CRITICAL") end) end
+    Run(10)
+    Eq(#list, 4, "the cast's hit and three crit ticks shown")
+    ForeverFloatingTextDB.stickyCrits = false
+    StickyCrit(15)
+    Run(15.5)
+    Eq(#list, 5, "all shown")
+    for i, t in ipairs(list) do Ok(not t.sticky, "scrolls: " .. i) end
+end)
+
+local function HealCrit(unit) SIM.Fire("UNIT_COMBAT", unit, "HEAL", "CRITICAL", SIM.Secret(500), 8) end
+-- a crit: bursts, holds still, is up after a plain number is gone, then goes
+local function Sticks(t, what)
+    Ok(t and t.sticky == 0 and t.layer == 1, what .. ": sticky, on the first step")
+    SIM.RunOnUpdate(0.05)
+    Eq(t.scaled, 1.55, what .. ": the burst")
+    local x, y = t.at[2], t.at[3]
+    SIM.RunOnUpdate(1.3)
+    Ok(t:IsShown() and t.at[2] == x and t.at[3] == y, what .. ": held still")
+    Eq(t.scaled, 0.75, what .. ": settled")
+    SIM.RunOnUpdate(0.4)
+    Ok(not t:IsShown(), what .. ": gone")
+end
+
+Test("sticky crits with no nameplate: in the scrolling area, and for a target that has none", function()
+    NewGame({db = {damageWhere = "spot"}})
+    local list = Drawn()
+    StickyCrit(1)
+    Run(1.2)
+    Eq(#list, 1, "shown")
+    Eq(list[1].plate, nil, "in the scrolling area")
+    Sticks(list[1], "scrolling area")
+    NewGame()
+    list = Drawn()
+    NoPlateTarget("mob")
+    StickyCrit(1, "target")
+    Run(1.2)
+    Eq(#list, 1, "shown")
+    Eq(list[1].plate, nil, "at the damage spot")
+    Sticks(list[1], "no nameplate")
+end)
+
+Test("sticky crits of your heals: over a friend's nameplate and at the damage spot; a tick's scrolls", function()
+    NewGame()
+    TwoFriends()
+    SIM.spells[331] = {name = "Healing Wave", helpful = true}
+    local list = Drawn()
+    At(1, function() CastOn(331, "Friend"); Line("SPELL_HEAL"); HealCrit("party1") end)
+    Run(1.2)
+    Eq(#list, 1, "shown")
+    Eq(list[1].plate, nil, "at the damage spot")
+    Sticks(list[1], "a heal")
+    local real = G.FFT:Show(SIM.units.nameplate1.plate, nil, {1, 1, 1}, true, {fmt = "+%s", args = {SIM.Secret(5)}})
+    Sticks(real, "over a nameplate")
+    local n = #list
+    At(5, function() Line("SPELL_PERIODIC_HEAL"); HealCrit("party1") end)
+    Run(5.2)
+    Eq(#list, n + 1, "the tick shown")
+    Ok(not list[n + 1].sticky, "a tick scrolls")
+end)
+
+Test("sticky crits on you: damage and heals you take, at the incoming position; a heal's known tick scrolls", function()
+    NewGame()
+    local list = Drawn()
+    At(1, function() SIM.Fire("UNIT_COMBAT", "player", "WOUND", "CRITICAL", SIM.Secret(300), 1) end)
+    Run(1.2)
+    Eq(#list, 1, "the hit shown")
+    Sticks(list[1], "a hit on you")
+    list[1] = nil
+    At(4, function() Feed("HEAL_CRIT", SIM.Secret("Priest"), SIM.Secret(500)); HealCrit("player") end)
+    Run(4.2)
+    Eq(#list, 1, "the heal shown")
+    Sticks(list[1], "a heal on you")
+    list[1] = nil
+    At(7, function() Feed("PERIODIC_HEAL_CRIT", SIM.Secret("Priest"), SIM.Secret(500)); HealCrit("player") end)
+    Run(7.2)
+    Eq(#list, 1, "the tick shown")
+    Ok(not list[1].sticky, "a tick scrolls")
+end)
+
+Test("sticky crits at one spot overlap, your heal's over your hit's; the incoming position has its own steps", function()
+    NewGame()
+    local function Crit(key) return G.FFT:Show(nil, "1", {1, 1, 1}, true, {anchorX = 1, anchorY = 1, key = key}) end
+    local a, b, c = Crit("damage"), Crit("damage"), Crit("incoming")
+    Eq(("%d/%d %d/%d %d/%d"):format(a.sticky, a.layer, b.sticky, b.layer, c.sticky, c.layer), "0/1 1/2 0/1", "steps")
+end)
+
+Test("a sticky crit stays where it was when its nameplate goes, and /fft test shows them too", function()
+    NewGame()
+    local list = Drawn()
+    StickyCrit(1)
+    Run(1.2)
+    local plate = SIM.units.nameplate1.plate
+    plate.GetCenter = function() return 500 end
+    plate.GetTop = function() return 300 end
+    plate.GetEffectiveScale = function() return 1 end
+    UIParent.GetEffectiveScale = function() return 1 end
+    PlateGoes("nameplate1")
+    SIM.RunOnUpdate(0.1)
+    Ok(list[1]:IsShown() and list[1].plate == nil, "still up, no longer on the plate")
+    Ok(list[1].at[2] > 500 and list[1].at[3] > 300, "where the plate was")
+    local before = #list
+    At(3, function() SIM.target = "nameplate2"; SIM.Fire("PLAYER_TARGET_CHANGED"); G.FFT:Test() end)
+    Run(6)
+    local sticky = 0
+    for i = before + 1, #list do if list[i].sticky and list[i].plate then sticky = sticky + 1 end end
+    Eq(sticky, 2, "the two sample crits over the nameplate")
 end)
 
 ------------------------------------------------------------------------

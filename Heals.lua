@@ -616,10 +616,11 @@ local function ShowHeal(h)
     local icon = FFT.DamageIcon(h, "healIcons") or "" -- (1.31.63) its spell's, when known (HealIcon)
     -- over the friendly nameplate, unless your numbers go to the scrolling area (Damage options)
     if h.plate and h.plate:IsShown() and FFT.db.damageWhere ~= "spot" then
-        FFT:Show(h.plate, nil, FFT.Color("colorHeal"), crit, {fmt = icon .. "+%s", args = {amount}})
+        FFT:Show(h.plate, nil, FFT.Color("colorHeal"), crit, {fmt = icon .. "+%s", args = {amount}, tick = h.tick})
         return
     end
     local opts = SpotOptions()
+    opts.tick = h.tick -- (1.33.0) a tick's crit doesn't stick (Core.lua, sticky crits)
     if h.nameUnit and h.nameUnit ~= "player" then
         opts.fmt, opts.args = icon .. "+%s %s", {amount, (UnitName(h.nameUnit))}
     else
@@ -688,6 +689,7 @@ local function ByCombatLog(h, at, final)
         end
         if not h.crowded and EitherKind(h, at) then h.crowded = true end
         HealIcon(h, at + d, kind)
+        h.tick = kind == "hot"
         if kind == "hot" and not db().showHotTicks then
             return Log("%s heal %s %s: yours, a tick (ticks are off)", h.unit, S(h.amount), S(h.flag))
         end
@@ -779,6 +781,7 @@ local function Resolve()
             ShowHeal(h)
         elseif tick then
             Log("%s heal %s: yours (%s tick %d)", h.unit, S(h.amount), tick.name, k)
+            h.tick = true
             ShowHeal(h)
             -- solo, a cast seen ticking longer than before teaches its tick count
             local info = solo and Learned(tick.name)
@@ -792,6 +795,7 @@ local function Resolve()
             end
             if learnedNow then
                 Log("%s heal %s: yours (%s tick, just learned)", h.unit, S(h.amount), learnedNow)
+                h.tick = true
                 ShowHeal(h)
             else
                 Log("%s heal %s %s: not yours", h.unit, S(h.amount), S(h.flag))
