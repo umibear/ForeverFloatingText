@@ -182,6 +182,19 @@ for _, key in ipairs({"spellSchools", "dotPeriods"}) do
 end
 SIM.Fire("ADDON_LOADED", "ForeverFloatingText")
 FFT:WriteOwnClogFilter()
+-- (1.33.1) a recording made before the addon's own filter was taken (its lines all of one color, "any"):
+-- Blizzard's "My actions", as then. With the addon's, those lines are of a color it doesn't use.
+do
+    local any, told = 0, 0
+    for _, l in ipairs((env.ForeverFloatingTextLog or {}).lines or {}) do
+        local kind = type(l) == "string" and l:match("your Combat Log line: (%a+)")
+        if kind == "any" then any = any + 1 elseif kind then told = told + 1 end
+    end
+    if any > told then
+        Blizzard_CombatLog_Filters.filters[1].filters = {{sourceFlags = {[COMBATLOG_FILTER_MINE] = true}}}
+        Blizzard_CombatLog_Filters.currentFilter = 1
+    end
+end
 SIM.Fire("PLAYER_LOGIN")
 if env.REPLAY_GLOBALS then SIM.Fire("PLAYER_EQUIPMENT_CHANGED", 16) end -- (1.32.0) the weapon is looked at
 SlashCmdList.FOREVERFLOATINGTEXT("debug")
@@ -278,7 +291,7 @@ for i = first + 1, last do
             if helpName == "Lightning Shield" then -- (1.31.70) its buff, from the first cast on
                 At(function() env.REPLAY_AURAS = env.REPLAY_AURAS or {}; env.REPLAY_AURAS[10432] = true end)
             end
-            if helpName and REPLAY_UNITS and helpTarget ~= "false" and helpTarget ~= "nil" then sentTarget = helpTarget end
+            if helpName and helpTarget ~= "false" and helpTarget ~= "nil" then sentTarget = helpTarget end
         end
         if id then
             local sent = not (triggered[castName] or noSentAt[castName] == ts)
@@ -286,7 +299,9 @@ for i = first + 1, last do
                 if castAt then Plate(castAt); SIM.target = castAt end
                 castN = castN + 1
                 local guid = "Cast-3-0-0-" .. id .. "-" .. castN
-                if sent then SIM.Fire("UNIT_SPELLCAST_SENT", "player", sentTarget or "", guid, id) end
+                -- (1.33.1) no player as its target: hidden, as the game sends it (never "", which the
+                -- replay sent before: no recording has one, and a fix that only worked for "" looked right here)
+                if sent then SIM.Fire("UNIT_SPELLCAST_SENT", "player", sentTarget or SIM.Secret(""), guid, id) end
                 SIM.Fire("UNIT_SPELLCAST_SUCCEEDED", "player", guid, id)
             end)
         end

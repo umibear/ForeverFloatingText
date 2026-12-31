@@ -1,5 +1,5 @@
 -- Forever Floating Text simulator: a fake WoW, so the addon's real code can run outside the game.
--- Runs in the browser (sim.html, fengari = Lua 5.3 in JavaScript); the game itself runs Lua 5.1.
+-- Runs in the browser (sim.html, fengari = Lua 5.3 in JavaScript) and, as the game does, on Lua 5.1.
 --
 -- What it does like the game:
 --   * a clock (GetTime) the simulator moves, in frames of 1/60 s; all events of one frame share
@@ -66,7 +66,7 @@ local function Push(item)
     q[#q + 1] = item
     local i = #q
     while i > 1 do
-        local p = i // 2
+        local p = math.floor(i / 2)
         if Less(q[i], q[p]) then q[i], q[p] = q[p], q[i]; i = p else break end
     end
 end
@@ -113,7 +113,8 @@ local function TimerAt(delay, fn)
 end
 
 local function Run(fn, ...)
-    local ok, err = xpcall(fn, debug.traceback, ...)
+    local args, n = {...}, select("#", ...) -- (5.1's xpcall passes none on)
+    local ok, err = xpcall(function() return fn(unpack(args, 1, n)) end, debug.traceback)
     if not ok then
         SIM.errors[#SIM.errors + 1] = ("%.3f %s"):format(SIM.now, tostring(err))
     end
@@ -250,7 +251,7 @@ function Methods:SetFormattedText(fmt, ...)
         plain[i] = SIM.Reveal(a)
     end
     self.__fmt, self.__args = fmt, {...}
-    local ok, text = pcall(string.format, fmt, table.unpack(plain, 1, select("#", ...)))
+    local ok, text = pcall(string.format, fmt, unpack(plain, 1, select("#", ...)))
     self.__text = ok and text or fmt
 end
 -- a nameplate's place (outdoors: readable; SIM.securePositions makes them secret, as in dungeons)
@@ -363,10 +364,22 @@ function C_Spell.GetSpellTexture(x) local s = Spell(x); return s and s.icon end 
 ------------------------------------------------------------------------
 -- Settings, sounds, odds and ends
 ------------------------------------------------------------------------
+-- (1.33.1) The game's own defaults, from its list of settings (CVars.lua); one not here doesn't exist
 C_CVar = {}
-function C_CVar.GetCVar(name) return SIM.cvars[name] or "1" end
-function C_CVar.SetCVar(name, value) SIM.cvars[name] = tostring(value) end
-function C_CVar.GetCVarDefault() return "1" end
+local CVAR_DEFAULTS = {
+    enableFloatingCombatText = "0", threatWorldText = "1", nameplateShowEnemies = "0", nameplateShowFriendlyPlayerTotems = "0",
+}
+for name, value in pairs({Auras = "0", CombatDamage = "1", CombatHealing = "1", CombatLogPeriodicSpells = "1", CombatState = "0",
+    ComboPoints = "0", DamageReduction = "0", DodgeParryMiss = "0", EnergyGains = "0", FriendlyHealers = "0", HonorGains = "0",
+    LowManaHealth = "1", PeriodicEnergyGains = "0", PetMeleeDamage = "1", PetSpellDamage = "1", Reactives = "1",
+    RepChanges = "0", SpellMechanics = "0", SpellMechanicsOther = "0"}) do
+    CVAR_DEFAULTS["floatingCombatText" .. name .. "_v2"] = value
+end
+-- a player with enemy and totem nameplates on
+SIM.cvars.nameplateShowEnemies, SIM.cvars.nameplateShowFriendlyPlayerTotems = "1", "1"
+function C_CVar.GetCVar(name) return SIM.cvars[name] or CVAR_DEFAULTS[name] end
+function C_CVar.SetCVar(name, value) if CVAR_DEFAULTS[name] then SIM.cvars[name] = tostring(value) end end
+function C_CVar.GetCVarDefault(name) return CVAR_DEFAULTS[name] end
 C_Sound = {PlaySound = function() end}
 SOUNDKIT = {}
 C_AddOns = {IsAddOnLoaded = function() return true end}
@@ -375,19 +388,45 @@ C_CombatLog = {}
 function C_CombatLog.AreFilteredEventsEnabled() return SIM.clogOn end
 function C_CombatLog.SetFilteredEventsEnabled(v) SIM.clogOn = v and true or false end
 function C_CombatLog.IsCombatLogRestricted() return false end
+-- What the game's own code calls with each filter it puts to use (Blizzard_CombatLog.lua)
+function C_CombatLog.ApplyFilterSettings() end
 Enum = {
     PlayerSwingType = {MainHand = 0, OffHand = 1, Ranged = 2},
     CombatLogMessageOrder = {Newest = 0, Oldest = 1},
     AddOnRestrictionType = {Combat = 0, Encounter = 1, ChallengeMode = 2, PvPMatch = 3, Map = 4},
     AddOnRestrictionState = {Inactive = 0, Activating = 1, Active = 2},
 }
+-- by sums: Lua 5.1 has no operators for them
+local function Bits(a, b, keep)
+    local out, place = 0, 1
+    while a > 0 or b > 0 do
+        local x, y = a % 2, b % 2
+        if keep(x, y) then out = out + place end
+        a, b, place = (a - x) / 2, (b - y) / 2, place * 2
+    end
+    return math.floor(out)
+end
 bit = {
-    band = function(a, b) return a & b end,
-    bor = function(a, b) return a | b end,
-    bxor = function(a, b) return a ~ b end,
+    band = function(a, b) return Bits(a, b, function(x, y) return x + y == 2 end) end,
+    bor = function(a, b) return Bits(a, b, function(x, y) return x + y > 0 end) end,
+    bxor = function(a, b) return Bits(a, b, function(x, y) return x ~= y end) end,
 }
 function wipe(t) for k in pairs(t) do t[k] = nil end return t end
-function AbbreviateNumbers(n) return tostring(n) end
+-- (1.33.1) As documented (LocalizationDocumentation.lua, LocalizationSharedDocumentation.lua): the first
+-- row the number reaches, its two divisors, its abbreviation; a hidden number gives a hidden text
+function CreateAbbreviateConfig(rows) return {rows = rows} end
+function AbbreviateNumbers(n, options)
+    local v = SIM.Reveal(n)
+    local text = tostring(v)
+    for _, row in ipairs(options and options.config and options.config.rows or {}) do
+        if v >= row.breakpoint then
+            text = ("%.10g"):format(math.floor(v / row.significandDivisor) / row.fractionDivisor) .. row.abbreviation
+            break
+        end
+    end
+    if issecretvalue(n) then return SIM.Secret(text) end
+    return text
+end
 SlashCmdList = {}
 STANDARD_TEXT_FONT = "Fonts\\FRIZQT__.TTF"
 MISS, DODGE, PARRY, BLOCK, RESIST = "Miss", "Dodge", "Parry", "Block", "Resist"
@@ -406,15 +445,29 @@ end
 COMBATLOG_FILTER_MINE = 0x4511
 COMBATLOG_FILTER_MY_PET = 0x3111
 DEFAULT_COMBATLOG_FILTER_TEMPLATE = {settings = {}, colors = {}}
--- a new player's: Blizzard's "My actions" (source: you; what's done to you too)
+-- a new player's: Blizzard's "My actions", as Blizzard_CombatLog.lua makes it: what you do, of some kinds
+-- (no misses), and a second part whose flags are all off, so nothing passes it (1.33.1: here it passed
+-- what is done to you)
+local MY_ACTIONS = {}
+for _, event in ipairs({"SWING_DAMAGE", "RANGE_DAMAGE", "SPELL_DAMAGE", "SPELL_HEAL", "SPELL_PERIODIC_DAMAGE",
+    "SPELL_PERIODIC_HEAL", "DAMAGE_SPLIT", "PARTY_KILL", "UNIT_DESTROYED", "UNIT_DISSIPATES"}) do
+    MY_ACTIONS[event] = true
+end
 Blizzard_CombatLog_Filters = {
     currentFilter = 1,
     filters = {
         {name = "My actions", settings = {lineColoring = true, lineColorPriority = 1}, colors = {},
-            filters = {{sourceFlags = {[COMBATLOG_FILTER_MINE] = true}},
-                {destFlags = {[COMBATLOG_FILTER_MINE] = true}}}},
+            filters = {{eventList = MY_ACTIONS, sourceFlags = {[COMBATLOG_FILTER_MINE] = true}},
+                {eventList = {SWING_DAMAGE = true, SWING_MISSED = true, SPELL_DAMAGE = true, SPELL_MISSED = true, SPELL_HEAL = true},
+                    destFlags = {[COMBATLOG_FILTER_MINE] = false, [COMBATLOG_FILTER_MY_PET] = false}}}},
     },
 }
+-- flags given with none on: nothing passes that part
+local function FlagsPass(flags)
+    if flags == nil then return true end
+    for _, on in pairs(flags) do if on then return true end end
+    return false
+end
 
 -- A line of yours for this Combat Log event, if the selected filter lets it through
 -- (only your own events are ever sent here: the scenario knows whose each event is)
@@ -431,7 +484,7 @@ function SIM.ClogLine(event, missType)
     if not f then return end
     local passes = false
     for _, sub in ipairs(f.filters or {}) do
-        if not sub.eventList or sub.eventList[event] then passes = true end
+        if (not sub.eventList or sub.eventList[event]) and FlagsPass(sub.sourceFlags) and FlagsPass(sub.destFlags) then passes = true end
     end
     if not passes then return end
     local key = event

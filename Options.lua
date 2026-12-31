@@ -19,7 +19,7 @@ local OUTLINES = {
     {"THICKOUTLINE", "Thick"},
 }
 local SCOPES = {
-    {"mine",   "All my damage",       "Your and your pet's damage on every enemy nameplate. Other players' damage is never shown."},
+    {"mine",   "All my damage",       "Your and your pet's damage on every enemy nameplate. In a crowd a few of other players' hits may show as yours."},
     {"target", "Current target only", "Your and your pet's damage on your current target only."},
     {"all",    "Everyone's damage",   "Every hit on every enemy nameplate, including other players'."},
 }
@@ -138,8 +138,9 @@ function ns.CreateOptions(FFT)
     Page(main, mainLayout)
     Header("General")
     Checkbox("enabled", "Enable Forever Floating Text",
-        "Shows your own combat text. Turning it off restores the game's own combat text settings, "
-        .. "and the Combat Log's previous filter after your next /reload.", ApplyBlizzard)
+        "Shows your own combat text. Turning it off restores the game's own combat text settings. "
+        .. "Some of the game's text over your character, and the Combat Log's previous filter, come back "
+        .. "after your next /reload.", ApplyBlizzard)
     Preview()
     -- (1.31.5, the author: /fft move as a button in the options too)
     Header("Positions")
@@ -190,8 +191,8 @@ function ns.CreateOptions(FFT)
         .. "position (Damage page), with the target's name. With the scrolling area chosen there, every heal "
         .. "goes there. Includes Chain Heal jumps. The game's own healing text is hidden meanwhile.", ApplyBlizzard)
     Checkbox("showHotTicks", "Show periodic healing",
-        "Ticks of Renew, Rejuvenation, Healing Stream Totem and similar. Each spell's tick rhythm is "
-        .. "learned the first time you use it outside a group; /fft heals lists what has been learned.")
+        "Ticks of Renew, Rejuvenation, Healing Stream Totem and similar. The common spells' tick rhythms are "
+        .. "known, others are learned as you cast them; /fft heals lists them.")
     Checkbox("healIcons", "Show spell icons", -- (1.31.65)
         "An icon before your heal when its spell is known: a heal in its cast's moment, a heal over "
         .. "time's tick on its spell's beat. Other heals show without one.")
@@ -227,7 +228,8 @@ function ns.CreateOptions(FFT)
     Header("Resource Gains")
     Checkbox("showPower", "Show resource gains",
         "Mana, rage and energy the game reports as gained: Life Tap, Evocation, potions, Mana Spring Totem, "
-        .. "Bloodrage, Thistle Tea and similar, from you or from others. Natural regeneration isn't reported. Combo points aren't shown. "
+        .. "Bloodrage, Thistle Tea and similar, from you or from others. Natural regeneration isn't reported. Combo points aren't shown, "
+        .. "but in a fight one that no attack gave (a talent's) can show as energy. "
         .. "To get them, the game's floating combat text stays on while this (or buffs gained / faded) is on; the addon hides "
         .. "the game's own text over your character instead.", ApplyBlizzard)
     Checkbox("showPeriodicPower", "Show periodic resource gains",
@@ -303,8 +305,8 @@ function ns.CreateOptions(FFT)
     Header("Hide list")
     Button("Hidden buffs", "List", function() FFT:HideBuff() end,
         "Prints the buffs you chose not to see. Type /fft hide <buff name> to add one, /fft unhide <buff name> "
-        .. "to take it off. Out of combat any buff can be left out; in combat only those the game names to addons "
-        .. "(your totems' buffs and the like).")
+        .. "to take it off. Out of combat any buff can be left out. In combat the game hides most buffs' names from "
+        .. "addons, so there only your totems' buffs and the like can be.")
     SpotText("buff", "Its own font, separate from your other numbers.")
     SpotPosition("buffs", "buffsX", "buffsY", "blue")
     Button("Preview", "Test", function() FFT:TestBuffs() end, "Shows two sample buffs at the position.")
@@ -363,8 +365,6 @@ function ns.CreateOptions(FFT)
     Checkbox("markBlocked", "Mark blocked hits", "Partially blocked hits read \"123 (Block)\", as in the "
         .. "game's own combat text: yours on enemies and theirs on you. The game doesn't report the amount blocked.")
     Checkbox("shortNumbers", "Abbreviate large numbers", "12,345 is shown as 12.3K.")
-    Slider("minAmount", "Minimum amount", "Your damage and healing below this amount are not shown. "
-        .. "0 shows everything. Amounts the game keeps hidden (in some fights) are always shown.", 0, 2000, 10, "%d")
     Header("Animation")
     Dropdown("style", "Animation", nil, STYLES)
     Slider("duration", "Duration", "How long each number stays on screen.", 0.5, 3, 0.1, "%.1fs")

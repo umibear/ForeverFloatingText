@@ -536,7 +536,7 @@ watch:SetScript("OnEvent", function(_, event, a1, a2, a3)
         local id = Plain(a3)
         if not id then return end
         local name = Plain(C_Spell.GetSpellName(id))
-        if name == "Stormstrike" then FFT:ProcEnd("stormstrike", "you cast it") return end -- English: Alerts.lua
+        if name == FFT.StormstrikeName() then FFT:ProcEnd("stormstrike", "you cast it") return end
         if not (Plain(C_Spell.IsSpellHarmful(id)) or Plain(C_Spell.IsSpellHelpful(id))) then return end
         -- (1.31.24) A cast that had its cast bar wasn't made instant by the proc: it didn't use it.
         -- The author's 2026-11-14 11:55 log with the game's file, 16400.804 and 16887.625: Healing
@@ -679,6 +679,23 @@ local function LookUsable()
                 end
             end
         end
+    end
+end
+
+-- (1.33.1) What is turned off ends its rows at once (FFT:Listen): a usable ability's stayed up to ten
+-- minutes after /fft off, as nothing looked at it any more.
+local ROW_SETTINGS = {stormstrike = "showStormstrikeReset", game = "showGameProcs", reactive = "showReactives"}
+function FFT.EndRowsOff()
+    local db = FFT.db
+    if not db then return end
+    for _, key in ipairs(FFT:ProcsUp()) do
+        local setting = ROW_SETTINGS[key] or (type(key) == "string" and key:find("^cc:") and "showCrowdControl")
+        if not db.enabled then FFT:ProcEnd(key, "the addon was turned off")
+        elseif setting and not db[setting] then FFT:ProcEnd(key, "its option was turned off") end
+    end
+    if not (db.enabled and db.showReactives) then
+        for name in pairs(usableNow) do FFT:ProcEnd("spell:" .. name, "its option was turned off") end
+        wipe(usableNow)
     end
 end
 
@@ -901,8 +918,14 @@ local function CostsNow()
     return table.concat(out, ", ")
 end
 
+-- (1.33.1) nothing is read while its alert is off
+local function ClearWanted()
+    local db = FFT.db
+    return db and db.enabled and (db.showAlerts or (ns.IsLogging and ns.IsLogging())) and true or false
+end
 local function ClearLook()
     local db = FFT.db
+    if not ClearWanted() then return end
     local id, name = ClearSpell()
     if not id then return end
     local byAura = ClearAura(id)
@@ -988,7 +1011,7 @@ clearWatch:SetScript("OnEvent", function(_, event, _, a2, a3)
         pcall(clearWatch.UnregisterEvent, clearWatch, "ADDON_RESTRICTION_STATE_CHANGED")
         return
     end
-    if not id then return end
+    if not id or not ClearWanted() then return end
     if event == "PLAYER_REGEN_ENABLED" then
         C_Timer.After(0.5, ClearLook)
         return
@@ -1020,7 +1043,7 @@ end)
 
 function FFT:TestProcs()
     C_Timer.After(0.2, function() FFT:ProcShow("game", FFT.Color("colorProc"), "Maelstrom Ready!", nil, nil, 4) end)
-    C_Timer.After(0.8, function() FFT:ProcShow("stormstrike", FFT.Color("colorStormstrike"), "Stormstrike!", nil, nil, 3) end)
+    C_Timer.After(0.8, function() FFT:ProcShow("stormstrike", FFT.Color("colorStormstrike"), FFT.StormstrikeName() .. "!", nil, nil, 3) end)
     C_Timer.After(1.4, function() FFT:ProcShow("test", FFT.Color("colorReactive"), "Overpower!", nil, nil, 2) end)
     C_Timer.After(2.0, function() FFT:ProcShow("test2", FFT.Color("colorCrowdControl"), LOSS_OF_CONTROL_DISPLAY_STUN or "Stunned", nil, nil, 2) end)
 end

@@ -251,10 +251,37 @@ function FFT:CombatTextState()
         S(unit))
 end
 
--- Sets the ones we replace (saving the game's value first); puts back the rest
+-- (1.33.1) What the addon set this session: cvar -> "1" / "0". Another value there now is one the
+-- player chose since, in the game's options: it becomes the saved one, and is what they get back.
+-- Before, the value saved at first always won, and their choice was undone at logout.
+local setByUs = {}
+local function TakePlayersChoice(saved, cvar, value)
+    if saved[cvar] ~= nil and setByUs[cvar] ~= nil and value ~= setByUs[cvar] then
+        Log("%s was changed to %s: the player's own from now on", cvar, value)
+        saved[cvar], setByUs[cvar] = value, nil
+    end
+end
+
+-- True when the game took it
+local function SetGameText(cvar, value)
+    pcall(C_CVar.SetCVar, cvar, value)
+    local ok, now = pcall(C_CVar.GetCVar, cvar)
+    if ok and not IsSecret(now) and now == value then return true end
+    FFT.blizzardPending = true
+    Log("%s couldn't be set to %s: tried again after the fight", cvar, value)
+    return false
+end
+
+-- Sets the ones we replace (saving the game's value first); puts back the rest.
+-- (1.33.1) In a fight too: these settings aren't secure (the logout below has set them in fights since
+-- 1.27.1). Before, /fft off in a fight left you with no numbers at all until it ended. One the game
+-- doesn't take is tried again after the fight.
 function FFT:ApplyBlizzardText()
-    if InCombatLockdown() then FFT.blizzardPending = true; return end
     FFT.blizzardPending = false
+    -- (1.33.1) After a logout that put everything back, the game's values now are the player's own,
+    -- also those changed while the addon was off: saved anew. With no such logout (a crash) the
+    -- game may have kept the addon's, so the copy from before stands.
+    if FFT.db.cvarsRestored then FFT.db.savedCVars, FFT.db.cvarsRestored = nil, nil end
     local saved = FFT.db.savedCVars or {}
     FFT.db.savedCVars = saved -- BlizzardSelfTextHidden reads the saved value
     local seen = {}
@@ -263,18 +290,18 @@ function FFT:ApplyBlizzardText()
         local value = C_CVar.GetCVar(cvar)
         if value ~= nil and not IsSecret(value) then
             local want = CVarTarget(cvar)
+            TakePlayersChoice(saved, cvar, value)
             if want then
                 if saved[cvar] == nil then saved[cvar] = value end
-                if value ~= want then C_CVar.SetCVar(cvar, want) end
+                if value == want or SetGameText(cvar, want) then setByUs[cvar] = want end
             elseif saved[cvar] ~= nil then
-                C_CVar.SetCVar(cvar, saved[cvar])
-                saved[cvar] = nil
+                if SetGameText(cvar, saved[cvar]) then saved[cvar], setByUs[cvar] = nil, nil end
             end
         end
     end
     -- values saved by an older version for settings no longer hidden
     for cvar, value in pairs(saved) do
-        if not seen[cvar] then C_CVar.SetCVar(cvar, value); saved[cvar] = nil end
+        if not seen[cvar] then pcall(C_CVar.SetCVar, cvar, value); saved[cvar] = nil end
     end
     FFT.db.savedCVars = next(saved) and saved or nil
     self:ApplyBlizzardCombatTextFrame()
@@ -287,13 +314,19 @@ end
 -- and ApplyBlizzardText sets them again at the next login. So a player who disables or deletes
 -- the addon has their own floating text back: the game saves settings after PLAYER_LOGOUT, and the
 -- addon never runs again to undo them otherwise.
--- The saved values are kept: the next login's ApplyBlizzardText finds them already there.
 -- Also in combat (a /reload mid-fight): these CVars aren't secure, and each set is guarded.
+-- (1.33.1) `cvarsRestored` says it was done: the next login saves the values anew (ApplyBlizzardText).
 function FFT:RestoreBlizzardTextForLogout()
-    for cvar, value in pairs(FFT.db.savedCVars or {}) do
+    if FFT.db.cvarsRestored then return end -- nothing was set since the last logout
+    local saved = FFT.db.savedCVars or {}
+    for cvar in pairs(saved) do
         local ok, now = pcall(C_CVar.GetCVar, cvar)
-        if ok and now ~= nil and not IsSecret(now) and now ~= value then pcall(C_CVar.SetCVar, cvar, value) end
+        if ok and now ~= nil and not IsSecret(now) then
+            TakePlayersChoice(saved, cvar, now)
+            if now ~= saved[cvar] then pcall(C_CVar.SetCVar, cvar, saved[cvar]) end
+        end
     end
+    FFT.db.cvarsRestored = true
 end
 
 -- (1.24.1, probe) Blizzard's per-kind settings for its text over you (CombatTextConstants.lua
@@ -320,28 +353,19 @@ function FFT:LogCombatTextCVars()
     Log("combat text kinds' settings: %s", table.concat(parts, ", "))
 end
 
--- Settings "Reset" puts back to the game's own defaults: the four above, plus the
+-- Settings "Reset" puts back to the game's own defaults: every one the addon sets (1.33.1: one left
+-- out was then saved with the addon's value as the player's own, the energy gains' "1"), plus the
 -- other world text settings from the same list that came up while testing.
 -- All are in Forever's CVar list as not secure, so addons may set them.
 local RESET_CVARS = {
-    "floatingCombatTextCombatDamage_v2",
-    "floatingCombatTextCombatLogPeriodicSpells_v2",
-    "floatingCombatTextPetMeleeDamage_v2",
-    "floatingCombatTextPetSpellDamage_v2",
-    HEAL_CVAR,
-    "floatingCombatTextSpellMechanics_v2",           -- "values for effects on other players"
     "floatingCombatTextSpellMechanicsOther_v2",      -- "... on other players' targets"
     "threatWorldText",                               -- "threat floaters in combat"
-    SELF_CVAR,
 }
+for i, cvar in ipairs(BLIZZARD_CVARS) do table.insert(RESET_CVARS, i, cvar) end
 
 -- Resets to the defaults the client reports (C_CVar.GetCVarDefault), then hides
 -- Blizzard's damage numbers again if that option is on.
 function FFT:ResetBlizzardCVars()
-    if InCombatLockdown() then
-        Print("can't change game settings during a fight; try again after it.")
-        return
-    end
     local before = {}
     for _, cvar in ipairs(RESET_CVARS) do
         local default = C_CVar.GetCVarDefault(cvar)
@@ -351,7 +375,8 @@ function FFT:ResetBlizzardCVars()
             C_CVar.SetCVar(cvar, default)
         end
     end
-    FFT.db.savedCVars = nil
+    FFT.db.savedCVars, FFT.db.cvarsRestored = nil, nil
+    wipe(setByUs)
     self:ApplyBlizzardText()
     -- report only what ended up different (the hidden damage numbers are hidden again)
     local changed = {}

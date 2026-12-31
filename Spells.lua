@@ -334,11 +334,13 @@ local NO_HEAL = {
     [2870] = true, -- Cure Disease
     [526] = true, -- Cure Poison
     [9821] = true, -- Dash
+    [27869] = true, -- Dark Rune
     [2837] = true, -- Deadly Poison II
     [11357] = true, -- Deadly Poison III
     [11358] = true, -- Deadly Poison IV
     [12328] = true, -- Death Wish
     [71] = true, -- Defensive Stance
+    [16666] = true, -- Demonic Rune
     [11735] = true, -- Demon Armor
     [16641] = true, -- Dense Sharpening Stone
     [10293] = true, -- Devotion Aura
@@ -420,6 +422,7 @@ local NO_HEAL = {
     [20293] = true, -- Seal of Righteousness
     [20357] = true, -- Seal of Wisdom
     [20308] = true, -- Seal of the Crusader
+    [15604] = true, -- Second Wind
     [1291103] = true, -- Serenity
     [15473] = true, -- Shadowform
     [16138] = true, -- Sharpen Blade V
@@ -576,6 +579,7 @@ local COMBO = {
     [14183] = true, -- Premeditation
     [9904] = true, -- Rake
     [9867] = true, -- Ravage
+    [1329283] = true, -- Shank (1.33.1)
     [9830] = true, -- Shred
     [11293] = true, -- Sinister Strike
 }
@@ -786,6 +790,13 @@ function FFT.MomentFact(name)
     local f = byName[name]
     if noDamage[name] or type(f) == "number" or (f and f.pulse) then return false end
     return f and f[1]
+end
+
+-- (1.33.1) The school FACTS gives a spell's damage, nil when it isn't listed (learned from its hits then)
+function FFT.SchoolFact(name, spellID)
+    if not byName[name] and not noDamage[name] then Ask() end
+    local f = spellID and OWN_FACTS[spellID] or byName[name]
+    return type(f) == "table" and f[1] or nil
 end
 
 -- Which of these buffs is on you, by school. While the game hides your buffs (fights in a group), what

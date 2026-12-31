@@ -105,6 +105,11 @@ end
 local lastCC = {}
 local ccKeys = {} -- procs rows of crowd control now up
 local CC_MAX = 30 -- seconds: a crowd control whose time the game hides and whose end never comes
+-- what a row of it is known by; "cc" when the game hides both the spell and its text
+local function CCKey(data)
+    local text = data.displayText
+    return Plain(data.spellID) or (not IsSecret(text) and text) or "cc"
+end
 function FFT:OnLossOfControl(unit, index)
     local db = self.db
     if not (db and db.enabled and db.showCrowdControl) then return end
@@ -117,6 +122,9 @@ function FFT:OnLossOfControl(unit, index)
     if IsSecret(data) or type(data) ~= "table" then return Log("crowd control on you: hidden, skipped") end
     local text = data.displayText
     if not IsSecret(text) and type(text) ~= "string" then return end
+    -- (1.33.1) one the game's own frame doesn't draw (LossOfControlFrame.lua, DISPLAY_TYPE_NONE = 0)
+    if Plain(data.displayType) == 0 then return Log("crowd control on you: %s, one the game doesn't show", S(text)) end
+    local key = CCKey(data)
     -- a kick locks a school: "Shadow Locked" (LOSS_OF_CONTROL_DISPLAY_INTERRUPT_SCHOOL)
     if Plain(data.locType) == "SCHOOL_INTERRUPT" and Plain(data.lockoutSchool) and C_Spell.GetSchoolString then
         local okSchool, school = pcall(C_Spell.GetSchoolString, data.lockoutSchool)
@@ -126,7 +134,6 @@ function FFT:OnLossOfControl(unit, index)
                 or "%s Locked"):format(school)
         end
     end
-    local key = Plain(data.spellID) or (not IsSecret(text) and text) or "cc"
     local now = GetTime()
     if lastCC[key] and now - lastCC[key] < 0.3 then return end
     lastCC[key] = now
@@ -144,7 +151,28 @@ function FFT:OnLossOfControl(unit, index)
     end
 end
 
--- (1.31.44) heard only while crowd control is shown; a row up when it's turned off goes by its time
+-- (1.33.1) Two on you and one ends early (a Polymorph broken, a root still there): its row goes. By
+-- what is still on you; with any of those hidden nothing is ended, it can't be told which is gone.
+local function EndGoneCC(n)
+    local get = C_LossOfControl.GetActiveLossOfControlDataByUnit
+    if not get or type(n) ~= "number" then return end
+    local on = {}
+    for i = 1, n do
+        local ok, data = pcall(get, "player", i)
+        if not ok or IsSecret(data) or type(data) ~= "table" then return end
+        local key = CCKey(data)
+        if key == "cc" then return end
+        on["cc:" .. tostring(key)] = true
+    end
+    for key in pairs(ccKeys) do
+        if not on[key] and key ~= "cc:cc" then
+            FFT:ProcEnd(key, "the game says it's no longer on you")
+            ccKeys[key] = nil
+        end
+    end
+end
+
+-- (1.31.44) heard only while crowd control is shown
 local cc = CreateFrame("Frame")
 FFT.ListenWhile(cc, {"LOSS_OF_CONTROL_ADDED", "LOSS_OF_CONTROL_UPDATE"}, function(db)
     return db.enabled and db.showCrowdControl
@@ -160,6 +188,8 @@ cc:SetScript("OnEvent", function(_, event, unit, index)
     if ok and Plain(n) == 0 then
         for key in pairs(ccKeys) do FFT:ProcEnd(key, "you're back in control") end
         ccKeys = {}
+    elseif ok then
+        EndGoneCC(Plain(n))
     end
 end)
 
@@ -228,12 +258,16 @@ emotes:SetScript("OnEvent", function(_, _, text, source) FFT:OnMonsterEmote(text
 -- when a cooldown starts, not when it ends. In the author's 2026-11-12 15:06 log each "ready" came
 -- at the next cast of anything: Flame Shock 17-33 s after its cast, Frost Shock 12-40 s, Earth
 -- Shock 19-38 s, Stormstrike 10-13 s, Blood Fury 122 s, while the game's file has Shocks cast again
--- 6.45 s apart. And "on the GCD" counts as over: the game reports the longer of the spell's own
--- cooldown and the GCD, so the GCD outlasting it means its own is done (Stormstrike, 2026-11-10
--- 07:48 log). Read only after the GCD of its own cast (below), so never the cast's own GCD.
+-- 6.45 s apart. The game reports the longer of the spell's own cooldown and the GCD (Stormstrike,
+-- 2026-11-10 07:48 log), so "on the GCD" means its own ends before that GCD does.
+-- (1.33.1) Told when that GCD is over, not as it starts: up to 1.5 s of its own could be left then, so it
+-- was told too early, and a 6 s one taken for 4.6 s, under the shortest told. At most GCD_MAX after it was
+-- first seen: cast after cast, a new GCD would put it off for good. Read only after its own cast's GCD.
 local POLL = 0.1
+local POLL_LONG, LONG_AFTER = 0.5, 60 -- seconds: one running for longer than that is looked at less often
+local GCD_MAX = 1.5
 local WATCH_MAX = 900 -- seconds: a spell whose cooldown can't be read any more stops being watched
-local watched = {} -- spellID -> {t, name}
+local watched = {} -- spellID -> {t, name, gcdAt, next}
 local ticker
 local function Ready(name, icon, took)
     Log("cooldown ready: %s (%.1f s)", name, took)
@@ -244,19 +278,31 @@ local function SpellCooldown(id)
     if not ok or IsSecret(info) or type(info) ~= "table" then return nil end
     return Plain(info.isActive), Plain(info.isOnGCD)
 end
-local function LookCooldowns()
+local function CooldownsOn()
     local db = FFT.db
+    return db and db.enabled and db.showCooldowns and true or false
+end
+local function LookCooldown(id, w, now)
+    local active, gcd = SpellCooldown(id)
+    local took = now - w.t
+    if active == true and gcd == true then
+        w.gcdAt = w.gcdAt or now
+    elseif active == true then
+        w.gcdAt = nil
+    end
+    if active == false or (w.gcdAt and now - w.gcdAt >= GCD_MAX) then
+        watched[id] = nil
+        if took >= (FFT.db.cooldownMin or 5) then Ready(w.name, FFT.SpellIconText(id), took) end
+    elseif active == nil and took > WATCH_MAX then
+        watched[id] = nil
+    end
+    w.next = now + (took > LONG_AFTER and not w.gcdAt and POLL_LONG or 0)
+end
+local function LookCooldowns(all)
+    if not CooldownsOn() then wipe(watched) end -- (1.33.1) turned off meanwhile
+    local now = GetTime()
     for id, w in pairs(watched) do
-        local active, gcd = SpellCooldown(id)
-        local took = GetTime() - w.t
-        if active == false or (active == true and gcd == true) then
-            watched[id] = nil
-            if db and db.enabled and db.showCooldowns and took >= (db.cooldownMin or 5) then
-                Ready(w.name, FFT.SpellIconText(id), took)
-            end
-        elseif took > WATCH_MAX then
-            watched[id] = nil
-        end
+        if all == true or now >= (w.next or 0) then LookCooldown(id, w, now) end
     end
     if ticker and not next(watched) then ticker:Cancel(); ticker = nil end
 end
@@ -278,7 +324,9 @@ local function OnSpellCast(id)
     end)
 end
 
--- An item you use: your action buttons, bags and equipped items (hooks after the game's own call)
+-- An item you use: your action buttons, bags and equipped items (hooks after the game's own call).
+-- (1.33.1) The hooks come with every press, also while it's on cooldown: one timer for each cooldown.
+local itemEnds = {} -- itemID -> when the cooldown being waited for ends
 local function OnItemUsed(itemID)
     itemID = Plain(itemID)
     local db = FFT.db
@@ -289,9 +337,14 @@ local function OnItemUsed(itemID)
         start, duration, enable = ok and Plain(start), ok and Plain(duration), ok and Plain(enable)
         if type(start) ~= "number" or type(duration) ~= "number" or enable ~= 1 then return end
         if duration < (FFT.db.cooldownMin or 5) or start <= 0 then return end
-        local left = start + duration - GetTime()
-        if left <= 0 then return end
+        local ends = start + duration
+        local left = ends - GetTime()
+        if left <= 0 or (itemEnds[itemID] and math.abs(itemEnds[itemID] - ends) < 0.5) then return end
+        itemEnds[itemID] = ends
         C_Timer.After(left, function()
+            if itemEnds[itemID] ~= ends then return end -- another cooldown of it since
+            itemEnds[itemID] = nil
+            if not CooldownsOn() then return end
             if not (C_Item and C_Item.GetItemNameByID and C_Item.GetItemIconByID) then return end
             local okName, name = pcall(C_Item.GetItemNameByID, itemID)
             name = okName and Plain(name)
@@ -333,7 +386,7 @@ cooldowns:SetScript("OnEvent", function(_, event, _, _, spellID)
         local id = Plain(spellID)
         if id then OnSpellCast(id) end
     elseif next(watched) then
-        LookCooldowns()
+        LookCooldowns(true)
     end
 end)
 

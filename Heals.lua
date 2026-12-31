@@ -16,10 +16,10 @@
 --      2 later heals count, each on a different person and never bigger than the one before.
 --      Chain Heal is recognised by name: the name of spell 1064 (Chain Heal rank 1,
 --      wowclassicdb.com) as this client reports it, so every rank and language matches.
---   3. HoT ticks: no Forever spell data is available, so periods aren't hardcoded.
---      They're learned while you're solo: after you cast a helpful spell, heals on its
---      target that arrive on a steady beat are its ticks. Once learned (period and tick
---      count, saved per spell name), ticks on that beat count as yours, also in groups.
+--   3. HoT ticks: on the beat of a spell Spells.lua lists (HEALS). Another's is learned while
+--      you're solo: after you cast a helpful spell, heals on its target that arrive on a
+--      steady beat, the same after several casts, are its ticks. Once learned (period and
+--      tick count, saved per spell name), ticks on that beat count as yours, also in groups.
 
 local ADDON, ns = ...
 local FFT = ns.FFT
@@ -103,6 +103,17 @@ local function Learned(name)
     return list and list[name]
 end
 
+-- (1.33.1) How a spell of yours ticks: {period, ticks, area}, or nil. From Spells.lua first (its period
+-- in healTickers, FFT.SeedSpell), then as learned; never for one that only heals at once (NO_TICK).
+-- Before, only what was learned solo without the Combat Log counted, so Renew's ticks weren't shown.
+local function HotInfo(name)
+    if FFT.NoTick and FFT.NoTick(name) then return nil end
+    local period = FFT.learned.healTickers and FFT.learned.healTickers[name]
+    local ticks = FFT.HealTicks and FFT.HealTicks(name)
+    if period and ticks then return {period = period, ticks = ticks, area = FFT.HealSpreads(name)} end
+    return Learned(name) or period and {period = period, ticks = 5} or nil
+end
+
 local function RanOut(p, at) return at - p.t0 > p.period * (p.ticks + 0.5) end
 
 local function StartPeriodic(name, guid, t0, info, area)
@@ -116,13 +127,33 @@ local function StartPeriodic(name, guid, t0, info, area)
         ticks = info.ticks, area = area, used = {}, amount = nil}
 end
 
+-- (1.33.1) A rhythm is learned from three casts that show it, three of four of the last ten that had a
+-- heal after them. Before, one was enough: a Healing Wave with two Healing Stream Totem ticks after it
+-- saved "Healing Wave: a tick every 2 s".
+local hotSeen = {} -- spell name -> its last casts watched: {period = found or nil}
+local HOT_CASTS = 3
+local function Agreed(name, period)
+    local n = 0
+    for _, v in ipairs(hotSeen[name]) do
+        if v.period and math.abs(v.period - period) <= LEARN_TOLERANCE then n = n + 1 end
+    end
+    return n >= HOT_CASTS and n >= 0.75 * #hotSeen[name]
+end
+
 local function Observe(name, guid, at)
     local o = observing[name]
     if not o or at - o.t0 > (o.area and OBSERVE_FOR or OBSERVE_TARGETED) then return false end
     if o.guid ~= guid then return false end
+    if not o.seen then
+        hotSeen[name] = hotSeen[name] or {}
+        o.seen = {}
+        table.insert(hotSeen[name], o.seen)
+        if #hotSeen[name] > 10 then table.remove(hotSeen[name], 1) end
+    end
     o.times[#o.times + 1] = at - o.t0
     local found = FindPeriod(o.times)
-    if not found then return false end
+    o.seen.period = found and found.period
+    if not found or not Agreed(name, found.period) then return false end
 
     local list = FFT.learned.learnedHots or {}
     FFT.learned.learnedHots = list
@@ -330,6 +361,13 @@ local function CanHealHere(c, h)
     return c.chain or not c.guid or c.guid == h.guid
 end
 
+-- (1.33.1) A heal of yours that always brings a line as it is cast (Spells.lua NO_TICK, Chain Heal): four
+-- of them in a row with none, and the Combat Log's lines have stopped (Core.lua FFT:ClogActive). Before,
+-- only swings and attacks counted, so a healer's heals were left out for as long as no line came.
+local function BringsLine(c)
+    return not c.triggered and (c.chain or FFT.NoTick ~= nil and FFT.NoTick(c.name)) or false
+end
+
 -- (1.32.1) Could one of your spells on this unit (or on an unknown one, or Wild Growth on anyone:
 -- Spells.lua HEAL_SPREADS) tick on it now? Its newest cast with a tick period known and the tick near
 -- its beat (HOT_LEARN, the open world's spread, and the heal line's window: at is the heal's, not its
@@ -349,26 +387,36 @@ end
 -- ticks at its cast from 2026-12-16 (Spells.lua TICK_AT_CAST), and its cast was left out (only casts
 -- before the line counted), so 27 of those ticks were shown with the totem's icon in the author's
 -- dungeon that day.
+-- (1.33.1) A cast with a hidden target (c.hidden, OnPlayerCast) was on no one or on a pet: it works on
+-- you or a pet, never on another player. Before, it could tick on anyone (the game never sends "" for
+-- no one, only a hidden target), so each Demonic Rune, trinket or Drink kept your totem's ticks on the
+-- whole party from their icon for 30 s: most of the 62 of 321 with none in the author's 2026-12-27 raid.
+local function CanReach(c, guid)
+    if c.guid ~= nil then return c.guid == guid end
+    if not c.hidden then return true end
+    return guid == PlayerGuid() or not (guid and guid:find("^Player%-"))
+end
+-- (1.33.1) A second value: whether it is on a beat known for one of them (HealScore)
 local function CouldTick(guid, at)
     local tickers = FFT.learned.healTickers or {}
-    local seen = {}
+    local seen, unknown = {}, false
     for i = #iconCasts, 1, -1 do
         local c = iconCasts[i]
-        if (c.guid == nil or c.guid == guid or (FFT.HealSpreads and FFT.HealSpreads(c.name))) and c.t <= at
+        if (CanReach(c, guid) or (FFT.HealSpreads and FFT.HealSpreads(c.name))) and c.t <= at
             and at - c.t <= ICON_HOT_WINDOW and not seen[c.name] and not Cured(c)
             and not (FFT.HealTotem and FFT.HealTotem(c.name)) and not (FFT.NoTick and FFT.NoTick(c.name)) then
             seen[c.name] = true
             local p = tickers[c.name]
             if p then
                 local tol = HotBeat() + (FFT.CLOG_WINDOW or 0.06)
-                if at - c.t <= tol or SpellBeat(c.name, at - c.t, p, tol) then return true end
+                if at - c.t <= tol or SpellBeat(c.name, at - c.t, p, tol) then return true, true end
             elseif not c.direct and not c.chain and not (FFT.NoHeal and FFT.NoHeal(c.name))
                 and not c.triggered and (not c.area or guid == PlayerGuid()) then
-                return true
+                unknown = true
             end
         end
     end
-    return false
+    return unknown, false
 end
 
 local function HealIcon(h, lineAt, kind)
@@ -443,7 +491,9 @@ local function HealIcon(h, lineAt, kind)
     end
     -- (1.32.1) in a crowded moment the spell's tick still came: its beat is used up, so a totem's tick
     -- a frame or two later isn't taken for it
-    if h.crowded then
+    -- (1.33.1) so is one with another heal on its unit where both your spell and your totem may have ticked
+    local totemHere = healTotem and lineAt - healTotem.t <= HEAL_TOTEM_LASTS and h.party
+    if h.crowded or (h.twice and fit and totemHere) then
         if fit and not (dev2 and dev2 - dev < 0.06) then fit.beats = fit.beats or {}; fit.beats[beat] = true end
         return
     end
@@ -452,7 +502,7 @@ local function HealIcon(h, lineAt, kind)
         -- nothing else of yours that could tick there (CouldTick). Its 2 s ticks don't keep a beat
         -- (Spells.lua HEAL_TOTEMS), so it is told by what it can't be. Before, none of its ticks had an
         -- icon: 695 of the 775 heals shown with none in the author's 2026-12-15 raid.
-        if healTotem and lineAt - healTotem.t <= HEAL_TOTEM_LASTS and h.party and not CouldTick(h.guid, lineAt) then FFT.SetIcon(h, healTotem.spell, healTotem.name) end
+        if totemHere and not CouldTick(h.guid, lineAt) then FFT.SetIcon(h, healTotem.spell, healTotem.name) end
         return
     end
     -- two spells' beats: the clearly nearer one's (1.31.70: Regrowth and Rejuvenation cast 0.13 s
@@ -497,17 +547,21 @@ function FFT:OnPlayerCast(castGUID, spellID)
     local guid = GuidForName(targetName)
     -- "" = cast on no one (totems, Prayer of Healing...): it heals around you.
     -- nil/false = target unknown: direct heals still count on anyone, ticks can't be followed.
+    -- (1.33.1) false = SENT came with the target hidden (Blizzard's API docs: never nil, ConditionalSecret).
+    -- In every recording that is a cast on no one (Drink, runes, trinkets, Water Shield: no target in the
+    -- game's file) or on a pet; each heal cast at a player, over 1,700 of them, had its name.
     local area = (targetName == "")
 
     -- (1.32.2) triggered: no UNIT_SPELLCAST_SENT came for it (a cast the game made, not one you sent)
-    local c = {t = now, name = name, guid = guid, area = area, triggered = targetName == nil,
-        chain = (name == ChainHealName()), spell = spellID}
+    local c = {t = now, name = name, guid = guid, area = area, hidden = targetName == false,
+        triggered = targetName == nil, chain = (name == ChainHealName()), spell = spellID}
     casts[#casts + 1] = c
     while casts[1] and now - casts[1].t > 5 do table.remove(casts, 1) end
     FFT.NoteIconCast(c, now)
+    if BringsLine(c) then FFT:NoteOwnAction() end
     Log("cast %s on %s (%s)%s", name, S(targetName), guid or "unknown unit", c.chain and " chain" or "")
 
-    local info = Learned(name)
+    local info = HotInfo(name)
     if info and db().showHotTicks then
         if info.area or area then
             StartPeriodic(name, nil, now, info, true)
@@ -515,7 +569,7 @@ function FFT:OnPlayerCast(castGUID, spellID)
             StartPeriodic(name, guid, now, info, false)
         end
     end
-    if not IsInGroup() then
+    if not IsInGroup() and (Learned(name) or not info) and not (FFT.NoTick and FFT.NoTick(name)) then
         -- solo: watch for this spell's ticks (on you when it had no target or an unknown one)
         observing[name] = {t0 = now, guid = (not area and guid) or PlayerGuid(), area = area, times = {}}
         C_Timer.After(db().matchWindow + 0.1, function()
@@ -535,6 +589,7 @@ function FFT:NoteHealKind(name, kind)
 end
 
 local function HealsAtOnce(name)
+    if FFT.NoHeal and FFT.NoHeal(name) then return false end -- (1.33.1) Renew, Thorns: Spells.lua
     local k = FFT.learned.healKinds and FFT.learned.healKinds[name]
     if not (Learned(name) and k) then return true end
     return k.direct > 0 or k.none < 3
@@ -548,9 +603,8 @@ local function DirectCast(list, at)
         local c = casts[i]
         local dt = at - c.t
         if dt >= 0 and dt <= db().matchWindow and not c.usedAt and HealsAtOnce(c.name) then
-            if c.guid == nil then return c end
             for _, h in ipairs(list) do
-                if h.guid == c.guid then return c end
+                if CanReach(c, h.guid) then return c end
             end
         end
     end
@@ -609,7 +663,6 @@ local function SpotOptions(fmt, args)
 end
 
 local function ShowHeal(h)
-    if FFT:TooSmall(h.amount) then return end
     local crit = (h.flag == "CRITICAL")
     if crit then FFT:CritSound() end
     local amount = ns.FormatAmount(h.amount)
@@ -635,15 +688,23 @@ end
 -- the author's 2026-12-15 raid 24 heals were shown on someone yours wasn't on: a stranger's heal landing
 -- with your Chain Heal's on one unit took a second of its lines (its jump on someone else was left
 -- out), and tick lines of your totem went to raid members outside your party.
+-- (1.33.1) With no such cast (a leech on two mobs, a proc, a judgement) a unit has as many as there are
+-- lines none of your casts then can explain, when they are enough for every heal left in the moment.
+-- Before, one: your second heal in a frame was shown as someone else's on you, or not at all.
 local function Refuse(h, at)
     if not h.guid then return nil end
     local refuse
     if h.moment then
-        local can = 0
+        local can, casting = 0, 0
         for _, c in ipairs(iconCasts) do
-            if at - c.t >= -0.1 and at - c.t <= CHAIN_WINDOW and CanHealHere(c, h) then can = can + 1 end
+            if at - c.t >= -0.1 and at - c.t <= CHAIN_WINDOW then
+                if CanHealHere(c, h) then can = can + 1 end
+                if not (FFT.NoHeal and FFT.NoHeal(c.name)) then casting = casting + 1 end
+            end
         end
-        if (h.moment[h.guid] or 0) >= math.max(1, can) then refuse = {heal = true} end
+        local most = math.max(1, can)
+        if casting == 0 and FFT:ClogHealLines(at) >= h.moment.left then most = math.huge end
+        if (h.moment[h.guid] or 0) >= most then refuse = {heal = true} end
     end
     if not h.party and not CouldTick(h.guid, at) then
         refuse = refuse or {}
@@ -657,7 +718,9 @@ end
 -- on one unit: h.crowded). The author's 2026-12-15 raid: Chain Heal's three lines and the totem's two
 -- 0.01 s later, five heals in the next frame; three of them could be either and got the wrong icon.
 local function EitherKind(h, at)
-    if not h.guid or not FFT.ClogHealMixed or not FFT:ClogHealMixed(at, LINE_LATE) then return false end
+    -- (1.33.1) two heals on this unit: either may have taken any line of the whole window
+    local within = h.twice and FFT.CLOG_WINDOW or LINE_LATE
+    if not h.guid or not FFT.ClogHealMixed or not FFT:ClogHealMixed(at, within) then return false end
     local direct = false
     for _, c in ipairs(iconCasts) do
         local dt = at - c.t
@@ -682,12 +745,16 @@ local function ByCombatLog(h, at, final)
         return
     end
     local d, kind = FFT:ClogTakeHealLine(at, Refuse(h, at))
+    if d and h.moment then h.moment.left = h.moment.left - 1 end
     if d then
         if kind == "heal" and h.moment then
             local key = h.guid or h.unit
             h.moment[key] = (h.moment[key] or 0) + 1
         end
-        if not h.crowded and EitherKind(h, at) then h.crowded = true end
+        -- (1.33.1) h.crowded: which of your spells it was can't be told. Before, any two heals on one unit
+        -- in a frame counted (h.twice), a stranger's with yours too, though your lines there were all of
+        -- one spell. Replayed, 42 more icons in the author's 2026-12-15 and 2026-12-27 raids, none wrong.
+        h.crowded = EitherKind(h, at)
         HealIcon(h, at + d, kind)
         h.tick = kind == "hot"
         if kind == "hot" and not db().showHotTicks then
@@ -711,18 +778,20 @@ local function ByCombatLog(h, at, final)
     end
 end
 
--- 2: you cast a helpful spell at this unit in the last 3 s (a cast's heal lands as it finishes);
--- 1: one of your heal-over-time spells is running on it; 0: neither, or the unit is unknown
-local function HealScore(h, at)
+-- 3: you cast a spell that can heal at once at this unit in the last 3 s (a cast's heal lands as it
+-- finishes); 2: a spell of yours has a tick on it now, by its beat; 1: one may tick on it; 0: none of
+-- these, or the unit is unknown. (1.33.1) A moment with only tick lines of yours goes by the ticks alone
+-- (hot). Before, any helpful cast there counted most (Thorns), so someone else's heal on that player took
+-- the line of your Rejuvenation's tick on another; and which spells of yours tick wasn't known here.
+local function HealScore(h, at, hot)
     if not h.guid then return 0 end
     for i = #casts, 1, -1 do
         local c = casts[i]
-        if c.guid == h.guid and at - c.t >= -0.1 and at - c.t <= 3 then return 2 end
+        if not hot and c.guid == h.guid and at - c.t >= -0.1 and at - c.t <= 3
+            and not (FFT.NoHeal and FFT.NoHeal(c.name)) then return 3 end
     end
-    for _, p in pairs(periodic) do
-        if p.guid == h.guid and not RanOut(p, at) then return 1 end
-    end
-    return 0
+    local may, beat = CouldTick(h.guid, at)
+    return beat and 2 or may and 1 or 0
 end
 
 local function Resolve()
@@ -738,12 +807,13 @@ local function Resolve()
         -- the line, someone else's too. Now a heal on the one you just cast at goes first, then one
         -- on someone your heal-over-time is on, as damage hits choose by school and target.
         -- (1.31.40) Then someone of your group before a unit known only by its nameplate.
-        for i, h in ipairs(list) do h.order, h.score = i, HealScore(h, at) end
+        local lines, ticks = FFT:ClogHealLines(at)
+        for i, h in ipairs(list) do h.order, h.score = i, HealScore(h, at, lines == 0 and ticks > 0) end
         -- (1.31.63) two heals on one unit in this moment: which line is whose can't be told (HealIcon)
         local onUnit = {}
         for _, h in ipairs(list) do onUnit[h.guid or h.unit] = (onUnit[h.guid or h.unit] or 0) + 1 end
-        local moment = {} -- (1.32.1) unit -> heal-at-once lines taken in this moment (Refuse)
-        for _, h in ipairs(list) do h.crowded, h.moment = onUnit[h.guid or h.unit] > 1, moment end
+        local moment = {left = #list} -- (1.32.1) unit -> heal-at-once lines taken in this moment (Refuse); left: heals with no line yet
+        for _, h in ipairs(list) do h.twice, h.moment = onUnit[h.guid or h.unit] > 1, moment end
         table.sort(list, function(a, b)
             if a.score ~= b.score then return a.score > b.score end
             if (a.group or false) ~= (b.group or false) then return a.group or false end
@@ -753,6 +823,8 @@ local function Resolve()
         return
     end
 
+    -- (1.33.1) as for hits (Core.lua): said once, when a heal of your own comes this way
+    if casts[1] and at - casts[#casts].t <= 5 then FFT:FallbackNotice() end
     local c = DirectCast(list, at)
     if c then
         c.usedAt = at
@@ -764,11 +836,17 @@ local function Resolve()
                 if h.guid == c.guid then c.chainLast = Plain(h.amount) end
             end
         end
+        -- (1.33.1) a spell cast at someone heals only them: a heal on another in that moment goes on below
+        local rest = {}
         for _, h in ipairs(list) do
-            Log("%s heal %s %s: yours (%s)", h.unit, S(h.amount), S(h.flag), c.name)
-            ShowHeal(h)
+            if c.chain or CanReach(c, h.guid) then
+                Log("%s heal %s %s: yours (%s)", h.unit, S(h.amount), S(h.flag), c.name)
+                ShowHeal(h)
+            else
+                rest[#rest + 1] = h
+            end
         end
-        return
+        list = rest
     end
 
     local solo = not IsInGroup()
@@ -874,14 +952,21 @@ function FFT:HealStatus()
     local chain = ChainHealName()
     Print("Chain Heal: " .. (chain and ("recognised as \"" .. chain .. "\"") or
         ("spell " .. CHAIN_HEAL_ID .. " not found in this client, jumps won't show")))
-    local list = FFT.learned.learnedHots
-    if not list or not next(list) then
-        Print("no heal-over-time spells learned yet. Cast them while solo and they're learned from your ticks.")
-    else
-        for name, info in pairs(list) do
-            Print(("%s: tick every %.2fs, up to %d ticks%s"):format(name, info.period, info.ticks,
-                info.area and ", heals around you" or ""))
+    -- (1.33.1) the rhythms in use: before, only those learned solo without the Combat Log (learnedHots)
+    local names, seen = {}, {}
+    for _, list in ipairs({FFT.learned.healTickers or {}, FFT.learned.learnedHots or {}}) do
+        for name in pairs(list) do
+            if not seen[name] and HotInfo(name) then seen[name] = true; names[#names + 1] = name end
         end
+    end
+    table.sort(names)
+    if #names == 0 then
+        Print("no heal-over-time spells known yet. Cast one: common ones are known at once, others are learned from their ticks.")
+    end
+    for _, name in ipairs(names) do
+        local info = HotInfo(name)
+        Print(("%s: tick every %.1fs, up to %d ticks%s"):format(name, info.period, info.ticks,
+            info.area and ", heals around you" or ""))
     end
     local dotList = FFT.learned.dotPeriods
     if not dotList or not next(dotList) then
@@ -906,6 +991,8 @@ end
 function FFT.ForgetHots() -- what is running or watched now (FFT:ForgetLearned clears what was saved)
     wipe(periodic)
     wipe(observing)
+    wipe(hotSeen)
+    wipe(healVotes)
 end
 
 function FFT:TestHeals()

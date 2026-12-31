@@ -19,6 +19,11 @@ local BEAT = 0.1         -- a bleed's or burn's direct lines, this far off their
 -- sure: named even when a plain one could be it
 -- beat: comes that long after another such hit on that mob (its first has no icon)
 -- plain: shown, but never named: too many things it could be
+-- crit: up to that many seconds after a critical strike of yours at that mob (1.33.1)
+-- shield: a shield's spike: with a shield on and something having hit or missed you in the last
+-- SPIKE_LATELY s (1.33.1). UNIT_COMBAT tells an attack on you up to 0.8 s late, so not in its own frame.
+-- Every row has a condition: one without fit any hit of its school, and for a paladin or warrior
+-- FFT.PhysicalPossible never kept a stranger's physical hit out.
 -- buff, lasts: only that many seconds after your cast of that spell
 -- tick: a tick's line; group: only in a group
 local TOTEM = {10608, school = 1, strike = true, group = true} -- Windfury Totem of your group's shaman: 97% of 3647
@@ -33,7 +38,8 @@ local CLASSES = {
         {845, school = 1, with = 845},             -- Cleave's other mob
         {412613, school = 1, beat = 3},            -- Deep Wound: a direct line every 3 s after a critical strike
         {12723, school = 1, another = STRIKE, buff = 12723, lasts = 20.5}, -- Sweeping Strikes: all 350 within 20 s
-        {school = 1, plain = true},                -- Deep Wound's first, a shield spike (as you are hit)
+        {school = 1, plain = true, crit = 3.1},    -- Deep Wound's first
+        {school = 1, plain = true, shield = true}, -- a shield spike (as you are hit)
         {20240, school = 1, buff = 20240, lasts = 15.5}, -- Retaliation: all 65 within 15 s
         TOTEM,
     },
@@ -45,10 +51,11 @@ local CLASSES = {
         {25713, school = 2, strike = true, buff = 25713, lasts = 31}, -- Seal of Righteousness: 98% of 730
         {20415, school = 2, strike = true, buff = 20415, lasts = 31}, -- Seal of Fury: 553
         {10608, school = 1, strike = true, group = true, sure = true}, -- Windfury Totem: 95% of what comes so
-        {9784, 9782, 16624, school = 1},                              -- a shield spike
+        {9784, 9782, 16624, school = 1, shield = true},               -- a shield spike
     },
     MAGE = {
-        {412545, school = 4}, -- Ignite: a direct line every 2 s after a critical strike
+        {412545, school = 4, crit = 4.2}, -- Ignite: a direct line every 2 s after a critical strike
+        {412545, school = 4, beat = 2},
     },
     -- (1.32.3) the author's 2026-12-23 log with the game's file: 3 casts, 9 hits, the 6 on other mobs without an icon
     DRUID = {
@@ -98,10 +105,24 @@ function FFT.NoteProc(p)
     while p.now - list[1].t > 10 do table.remove(list, 1) end
 end
 
+-- (1.33.1) A shield on (Enum.InventoryType.IndexShieldType 14; ItemDocumentation.lua), and attacked lately
+local SPIKE_LATELY = 5
+local function ShieldHit(now)
+    if not FFT.attackedAt or now - FFT.attackedAt > SPIKE_LATELY then return false end
+    if not (GetInventoryItemID and C_Item and C_Item.GetItemInventoryTypeByID) then return false end
+    local ok, id = pcall(GetInventoryItemID, "player", 17)
+    id = ok and ns.Plain(id)
+    if type(id) ~= "number" then return false end
+    local okType, kind = pcall(C_Item.GetItemInventoryTypeByID, id)
+    return okType and ns.Plain(kind) == 14
+end
+
 local function Fits(r, p, tick)
     if r.school ~= p.hit.school or (r.tick or false) ~= tick then return false end
     if r.group and not IsInGroup() then return false end
     if r.buff and not CastWithin(r.buff, p.now, r.lasts) then return false end
+    if r.crit and not (FFT.critAt[p.plate] and p.now - FFT.critAt[p.plate] <= r.crit) then return false end
+    if r.shield and not ShieldHit(p.now) then return false end
     if r.strike then
         local here = FFT.StruckAgo(p)
         return here ~= nil and here <= STRIKE

@@ -78,7 +78,9 @@ function FFT:OnAuraNotice(kind)
         if not db.showAuraFades then return end -- (1.31.0) off unless chosen
         fmt = type(AURA_END) == "string" and AURA_END or "<%s> fades"
     end
-    self:ShowBuff(nil, FFT.Color(how.color), fmt, {name}) -- (1.31.0) at the buffs spot
+    FFT.AskHideList(how, function(readable) -- (1.33.1)
+        self:ShowBuff(nil, FFT.Color(how.color), fmt, {readable or name}) -- (1.31.0) at the buffs spot
+    end)
 end
 
 -- (1.28.4) Your buffs the feed doesn't bring: totem buffs. The 2026-11-10 08:05 and 08:10 logs (out
@@ -119,6 +121,61 @@ local recentCasts = {}        -- your casts in the last moment: {t, id, name, us
 
 local function FeedNear(which, t)
     return feedAuraAt[which] and math.abs(feedAuraAt[which] - t) <= AURA_FEED_NEAR
+end
+
+-- (1.33.1) The hide list and the feed's own lines. Their name is always hidden, so a buff on the list
+-- showed at every cast. Out of combat UNIT_AURA names it in the same moment (or, going, its id, whose
+-- name was kept), so with something on the list the line waits that long: if one on the list is
+-- there, the lines are drawn by those names, without it. In a fight UNIT_AURA's are hidden too.
+local auraSeen = {added = {}, removed = {}} -- {t, name, helpful, totem, used}: the last moment's, by UNIT_AURA
+local namedAuras = {} -- auraInstanceID -> {name, helpful}, whoever's it is
+local function SeeAuras(t, added, removed)
+    for _, list in pairs(auraSeen) do
+        for i = #list, 1, -1 do if t - list[i].t > 1 then table.remove(list, i) end end
+    end
+    for _, a in ipairs(added) do
+        local name, id, helpful = Plain(a.name), Plain(a.auraInstanceID), Plain(a.isHelpful) ~= false
+        if type(name) == "string" then
+            if id then namedAuras[id] = {name = name, helpful = helpful} end
+            table.insert(auraSeen.added, {t = t, name = name, helpful = helpful, totem = Plain(a.duration) == 0})
+        end
+    end
+    for _, id in ipairs(removed) do
+        local a = namedAuras[id]
+        namedAuras[id] = nil
+        if a then table.insert(auraSeen.removed, {t = t, name = a.name, helpful = a.helpful}) end
+    end
+end
+local function OnHideList(name)
+    for hidden in pairs(FFT.db.hiddenBuffs or {}) do -- any case, as typed
+        if hidden:lower() == name:lower() then return true end
+    end
+    return false
+end
+function FFT.AskHideList(how, draw)
+    if not next(FFT.db.hiddenBuffs or {}) then return draw() end
+    if C_Secrets and C_Secrets.ShouldAurasBeSecret then
+        local ok, hidden = pcall(C_Secrets.ShouldAurasBeSecret)
+        if ok and Plain(hidden) == true then return draw() end
+    end
+    local t = GetTime()
+    C_Timer.After(AURA_FEED_NEAR + 0.01, function()
+        local listed, first, totem = false, nil, nil
+        for _, a in ipairs(auraSeen[how.fades and "removed" or "added"]) do
+            if math.abs(a.t - t) <= AURA_FEED_NEAR and a.helpful == (how.color ~= "colorDebuff") then
+                if OnHideList(a.name) then listed = true end
+                -- the feed brings no totem's buff (duration 0), or few: those last
+                if a.used then -- another line's
+                elseif a.totem then totem = totem or a
+                else first = first or a end
+            end
+        end
+        local a = first or totem
+        if not listed or not a then return draw() end
+        a.used = true
+        if OnHideList(a.name) then return Log("  aura %s: not shown (on the hide list)", a.name) end
+        draw(a.name)
+    end)
 end
 
 local function CastsNear(t)
@@ -235,7 +292,7 @@ local function LearnAuras(why)
         end
     end
     local ok, err = pcall(function()
-        local names, up = {}, {}
+        local names, up, all = {}, {}, {}
         for i = 1, 40 do
             local a = C_UnitAuras.GetAuraDataByIndex("player", i, "HELPFUL")
             if a == nil then break end
@@ -244,11 +301,12 @@ local function LearnAuras(why)
                 return
             end
             local id, name = Plain(a.auraInstanceID), Plain(a.name)
+            if id and type(name) == "string" then all[id] = {name = name, helpful = true} end
             if id and type(name) == "string" and Plain(a.isFromPlayerOrPlayerPet) == true then
                 names[id], up[name] = name, true
             end
         end
-        auraNames, upNames = names, up
+        auraNames, upNames, namedAuras = names, up, all
         local n = 0
         for _ in pairs(names) do n = n + 1 end
         Log("your buffs read (%s): %d of yours", why, n)
@@ -263,9 +321,7 @@ local totemBuffs = {} -- name -> true: buffs seen with duration 0 from your tote
 local function LeftOut(name)
     local db = FFT.db
     if ns.IsSecret(name) or type(name) ~= "string" then return nil end
-    for hidden in pairs(db.hiddenBuffs or {}) do -- any case, as typed
-        if hidden:lower() == name:lower() then return "on the hide list" end
-    end
+    if OnHideList(name) then return "on the hide list" end
     if totemBuffs[name] and not db.showTotemBuffs then return "your totem's" end
 end
 
@@ -430,6 +486,7 @@ auraProbe:SetScript("OnEvent", function(_, event, _, info, spellID)
         end
     end)
     if not ok then Log("UNIT_AURA player: read failed (%s)", tostring(err)) return end
+    SeeAuras(t, added, removed) -- (1.33.1) names for the feed's lines
     local full = Plain(info.isFullUpdate) == true
     if #added == 0 and #removed == 0 and not full and not hiddenAdd and not hiddenRemove then return end
     -- the feed's line may come before or after it in the frame: decide a moment later
@@ -630,7 +687,12 @@ end
 -- the cast until 1 s after (the feed's at once, UNIT_COMBAT's up to 0.8 s late), as those may reset
 -- it. A new length needs two clean readings within 0.15 s of each other (one could be a reset not
 -- seen); kept in ForeverFloatingTextCharDB.ssCooldown. 6.0 until then, the length before the patch.
-local STORMSTRIKE = "Stormstrike"
+local STORMSTRIKE_SPELL = 17364
+-- (1.33.1) its name in the client's language: by the English one no other client had a reset shown
+function FFT.StormstrikeName()
+    local name = Plain(C_Spell.GetSpellName(STORMSTRIKE_SPELL))
+    return type(name) == "string" and name or "Stormstrike"
+end
 local SS_RESET_AFTER = 1.6   -- after its own global cooldown
 local SS = {avoidAt = -100, CLEAN_AFTER = 1.0, AGREE = 0.15, START = 6.0}
 function SS.Cooldown() return (FFT.db and FFT.learned.ssCooldown) or SS.START end
@@ -673,7 +735,7 @@ local function StormstrikeCooldown(poll)
     local now = GetTime()
     if poll and lastRead.at == now then return lastRead.ready, lastRead.info, lastRead.active end
     if not (C_Spell and C_Spell.GetSpellCooldown) then return nil, "no C_Spell.GetSpellCooldown" end
-    local ok, info = pcall(C_Spell.GetSpellCooldown, stormstrikeID or STORMSTRIKE)
+    local ok, info = pcall(C_Spell.GetSpellCooldown, stormstrikeID or STORMSTRIKE_SPELL)
     if not ok then return nil, "GetSpellCooldown failed" end
     if type(info) ~= "table" or ns.IsSecret(info) then return nil, "no cooldown info (" .. ns.S(info) .. ")" end
     local active, gcd = Plain(info.isActive), Plain(info.isOnGCD)
@@ -708,9 +770,16 @@ local function CheckReset(why, poll)
     if not (db and db.enabled and db.showStormstrikeReset) then return end
     if not inFight then return Log("  out of combat: not shown") end
     -- Procs.lua is a new file in 1.31.0: after a /reload only, the game hasn't loaded it yet
-    if not FFT.ProcShow then FFT:ShowAlert(STORMSTRIKE .. "!") return end
-    FFT:ProcShow("stormstrike", FFT.Color("colorStormstrike"), FFT.SpellIconText(stormstrikeID or STORMSTRIKE) .. STORMSTRIKE .. "!",
+    local text = FFT.StormstrikeName() .. "!"
+    if not FFT.ProcShow then FFT:ShowAlert(text) return end
+    FFT:ProcShow("stormstrike", FFT.Color("colorStormstrike"), FFT.SpellIconText(stormstrikeID or STORMSTRIKE_SPELL) .. text,
         nil, nil, 10) -- 10 s if unused
+end
+
+-- (1.33.1) its cooldown is read only for the reset's text (and what a recording asks)
+local function ResetWanted()
+    local db = FFT.db
+    return db and db.enabled and (db.showStormstrikeReset or Logging()) and true or false
 end
 
 -- (1.31.17) No listener for mobs avoiding your attacks any more. It heard every hit on every
@@ -743,7 +812,6 @@ probe:RegisterEvent("SPELLS_CHANGED")
 -- it) at login and when your spells change (SPELLS_CHANGED: talents, respec). 17364 is the spell
 -- in the author's logs ("Stormstrike cooldown (update, spell 17364)" with each cast). Can't tell,
 -- or you cast it anyway: watched, as before.
-local STORMSTRIKE_SPELL = 17364
 local watching = true -- registered below, as the frames were before
 local function Watch(on)
     if on == watching then return end
@@ -775,13 +843,14 @@ probe:SetScript("OnEvent", function(_, event, a1, a2, a3)
     if event == "PLAYER_LOGIN" or event == "SPELLS_CHANGED" then return Watch(KnowsStormstrike()) end
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
         local id = Plain(a3)
-        if id and Plain(C_Spell.GetSpellName(id)) == STORMSTRIKE then
+        if id and Plain(C_Spell.GetSpellName(id)) == FFT.StormstrikeName() then
             stormstrikeID = stormstrikeID or id
             Watch(true)
+            if not ResetWanted() then lastStormstrike = -100 return end
             lastStormstrike = GetTime()
             local cast = lastStormstrike
             local function Look()
-                if lastStormstrike ~= cast or alertedFor == cast then return end
+                if lastStormstrike ~= cast or alertedFor == cast or not ResetWanted() then return end
                 if GetTime() - cast > SS.Before() then return end
                 CheckReset("looked again", true)
                 C_Timer.After(0.1, Look)
@@ -790,7 +859,7 @@ probe:SetScript("OnEvent", function(_, event, a1, a2, a3)
             -- (1.31.11) how long its cooldown lasted (SS above)
             local before -- the last reading: "own" (its own cooldown), "gcd" (only the GCD), nil
             local function Measure()
-                if lastStormstrike ~= cast then return end
+                if lastStormstrike ~= cast or not ResetWanted() then return end
                 local took = GetTime() - cast
                 if took > 30 then return end
                 local ready, _, active = StormstrikeCooldown(true)
@@ -810,6 +879,7 @@ probe:SetScript("OnEvent", function(_, event, a1, a2, a3)
         end
         return
     end
+    if not ResetWanted() then return end -- (1.33.1)
     if event == "SPELL_UPDATE_COOLDOWN" then
         CheckReset("cooldown update")
         if Logging() then
@@ -856,8 +926,9 @@ events:SetScript("OnEvent", function(_, event, spellID)
 end)
 
 -- (1.31.0) /fft hide <buff>, /fft unhide <buff>, /fft hide (the list). Names as the game writes them,
--- any case. Works where the game lets the name be read: out of combat, and in combat for the buffs
--- your casts were learned to add (totems); a buff the game names only hidden still shows.
+-- any case. Works where the game lets the name be read: out of combat (1.33.1: the feed's too,
+-- FFT.AskHideList), and in combat for the buffs your casts were learned to add (totems); a buff the
+-- game names only hidden still shows.
 function FFT:HideBuff(name, hide)
     local db = self.db
     db.hiddenBuffs = db.hiddenBuffs or {}
@@ -872,7 +943,9 @@ function FFT:HideBuff(name, hide)
     -- the name as the game writes it, when a buff of yours by that name was seen
     for n in pairs(upNames) do if n:lower() == name:lower() then name = n end end
     for n in pairs(totemBuffs) do if n:lower() == name:lower() then name = n end end
+    for _, a in pairs(namedAuras) do if a.name:lower() == name:lower() then name = a.name end end
     for n in pairs(db.hiddenBuffs) do if n:lower() == name:lower() then name = n end end
     db.hiddenBuffs[name] = hide or nil
-    ns.Print(("%s: %s"):format(name, hide and "not shown any more" or "shown again"))
+    ns.Print(("%s: %s"):format(name, not hide and "shown again" or totemBuffs[name] and "not shown any more"
+        or "not shown any more (in a fight the game may hide its name, and it still shows then)"))
 end

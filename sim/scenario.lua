@@ -20,6 +20,7 @@
 -- 5.2 a second, their gaps as random arrivals would give (<=0.02 s 9%, <=0.08 s 34%, <=0.16 s
 -- 56%), 9% of frames with a hit had two or more.
 
+local load = loadstring or load -- 5.1's load takes no text
 local CONFIG = assert(load(SIM_CONFIG_SRC))()
 local OTHERS = CONFIG.others or 20
 local DURATION = CONFIG.duration or 300
@@ -76,6 +77,7 @@ if CONFIG.learned ~= false then
     ForeverFloatingTextCharDB.minionSchools = {[3606] = 4}
 end
 for k, v in pairs(CONFIG.settings or {}) do ForeverFloatingTextDB[k] = v end
+ForeverFloatingTextDB.shortNumbers = false -- the amounts here are the hits' ids: drawn whole, as numbers (1.33.1)
 
 for _, f in ipairs(ADDON_FILES) do
     local chunk = assert(load(f[2], "@" .. f[1]))

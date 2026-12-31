@@ -1,5 +1,5 @@
 -- Runs the raid simulator outside the browser, the same as sim.html (the same counts: its random
--- numbers are exact in any Lua since 1.28.1). From the addon's folder, with Lua 5.3:
+-- numbers are exact in any Lua since 1.28.1). From the addon's folder, with Lua 5.3 or 5.1 (the game's):
 --   lua5.3 sim/run.lua [others] [seed] [--fps n] [--details]
 --                                         one fight, its report (--details: your hits by kind and
 --                                         why others' were shown)
@@ -11,6 +11,7 @@
 --   lua5.3 sim/run.lua --update           print a new sim/baseline.lua (after a change that is
 --                                         meant to change the counts; commit it with the change)
 
+local load = loadstring or load -- 5.1's load takes no text
 local READ = READ_FILE or function(path)
     local f = assert(io.open(path, "rb"), "can't open " .. path .. " (run from the addon's folder)")
     local text = f:read("*a")

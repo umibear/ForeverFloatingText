@@ -107,7 +107,6 @@ FFT.DEFAULTS = {
     procSize = 22,
     procsX = 0,
     procsY = 120,
-    minAmount = 0,         -- hide your damage and heal numbers below this (0 = off)
     critSound = "none",    -- a SOUNDKIT key, or "none"
     showIncomingMisses = true,
     showPetIncoming = true, -- (1.31.66) damage your pet takes, at the incoming position (Incoming.lua)
@@ -491,12 +490,38 @@ end
 
 ns.SchoolColor = SchoolColor
 
-local function FormatAmount(amount)
-    if IsSecret(amount) then return amount end -- display only, the game draws it
-    if db.shortNumbers and AbbreviateNumbers and amount >= 10000 then
-        return AbbreviateNumbers(amount)
+-- (1.33.1) UNIT_COMBAT's amount is always hidden (UnitDocumentation.lua: SecretValue), so whether it is
+-- 10,000 or more can't be asked here: the game's AbbreviateNumbers takes a hidden number and tells it
+-- by these rows, largest first (LocalizationDocumentation.lua: AllowedWhenTainted, CreateAbbreviateConfig;
+-- LocalizationSharedDocumentation.lua: NumberAbbreviationBreakpoint). The last row leaves a smaller
+-- number whole. Before, such an amount was drawn as it was and the option did nothing.
+local FormatAmount
+do
+    local options -- nil: not made yet; false: the game took no rows
+    local function Options()
+        if options ~= nil then return options end
+        options = false
+        if not (AbbreviateNumbers and CreateAbbreviateConfig) then return false end
+        local ok, config = pcall(function()
+            -- K and M in every language: the letters can't be looked at in a hidden text, and the
+            -- chosen font may have none of the Korean or Chinese ones (FFT.SetFont)
+            return CreateAbbreviateConfig({
+                {breakpoint = 1000000, abbreviation = "M", significandDivisor = 100000, fractionDivisor = 10, abbreviationIsGlobal = false},
+                {breakpoint = 10000, abbreviation = "K", significandDivisor = 100, fractionDivisor = 10, abbreviationIsGlobal = false},
+                {breakpoint = 1, abbreviation = "", significandDivisor = 1, fractionDivisor = 1, abbreviationIsGlobal = false},
+            })
+        end)
+        if ok and config then options = {config = config} else Log("large numbers can't be abbreviated: %s", S(config)) end
+        return options
     end
-    return amount
+    function FormatAmount(amount)
+        if not db.shortNumbers or (not IsSecret(amount) and amount < 10000) then return amount end
+        local opts = Options()
+        if not opts then return amount end
+        local ok, text = pcall(AbbreviateNumbers, amount, opts)
+        if ok then return text end
+        return amount
+    end
 end
 ns.FormatAmount = FormatAmount
 
@@ -799,15 +824,21 @@ local function DetachPlate(plate)
     end
 end
 
+-- (1.33.1) The game gives a dead mob's nameplate to another one. A number still up on it, where its place
+-- couldn't be read (dungeons), would go on over the new mob: it moves to the damage position.
+function FFT.TextsToSpot(plate)
+    for _, t in ipairs(active) do
+        if t.plate == plate then
+            t.plate = nil
+            t.anchorX, t.anchorY = FFT:SpotAnchor("damage")
+            t:ClearAllPoints()
+        end
+    end
+end
+
 ------------------------------------------------------------------------
 -- Matching hits with threat rises
 ------------------------------------------------------------------------
--- Hide numbers below (0 = off); only a readable amount can be compared
-function FFT:TooSmall(amount)
-    local n = Plain(amount)
-    return n ~= nil and db.minAmount > 0 and n < db.minAmount
-end
-
 local lastCritSound = 0
 function FFT:CritSound()
     local kit = db.critSound ~= "none" and SOUNDKIT and SOUNDKIT[db.critSound]
@@ -900,13 +931,23 @@ function FFT.DamagePlace(plate, opts)
 end
 
 -- who: "pet" when only your pet's threat vouched for it
+-- (1.33.1) Why this hit of yours isn't drawn, by the settings, or nil. Asked only here, once it's known
+-- whose the hit is: before, a miss with "Show misses" off and a hit on another mob with "Current target
+-- only" were left out before that, so the swing or the line they belonged to was free for a stranger's.
+function FFT.NotDrawn(hit)
+    if hit.miss and not db.showMisses then return "misses are off" end
+    if hit.other and db.scope == "target" then return "not your target" end
+end
+
 local function ShowHit(plate, hit, why, who)
-    Log("  show %s (%s%s%s)%s", S(hit.text), why, who == "pet" and ", pet" or "", FFT.IconNote(hit), FFT.Which(hit))
+    local undrawn = FFT.NotDrawn(hit)
+    if undrawn then Log("  yours, not shown %s (%s; %s)%s", S(hit.text), undrawn, why, FFT.Which(hit))
+    else Log("  show %s (%s%s%s)%s", S(hit.text), why, who == "pet" and ", pet" or "", FFT.IconNote(hit), FFT.Which(hit)) end
     if hit.crit then FFT.critAt[plate] = GetTime() end -- (1.31.11) Flurry may start (SWING_QUICK.ExtraFit)
     local st = plates[plate]
     if st then st.lastMine = GetTime() end
     if who ~= "pet" and why:find("^threat") and FFT.LearnSchool then FFT.LearnSchool(plate, hit, GetTime()) end
-    if FFT:TooSmall(hit.amount) then return end
+    if undrawn then return end
     local color = hit.color
     if who == "pet" and db.schoolColors and not hit.miss then color = Color("colorPet") end
     local at, opts = FFT.DamagePlace(plate, HitOpts(hit))
@@ -1807,6 +1848,7 @@ function FFT:ForgetLearned()
     wipe(FFT.learned)
     SWING_QUICK.delays, SWING_QUICK.recent, SWING_QUICK.sorted = {}, {}, {}
     SWING_QUICK.Weapon() -- the weapon in hand is looked at again
+    FFT.ForgetVotes()
     FFT.ForgetHots()
     FFT.ForgetGiven()
     Print("forgot everything learned on this character: spell schools, damage and heal rhythms, totems, pets and traps, "
@@ -1818,6 +1860,8 @@ local function DotInfo(name) return FFT.learned.dotPeriods and FFT.learned.dotPe
 -- Spells that fly (Lightning Bolt) learn their school while threat is hidden by votes: each
 -- cast votes with the school of the first spell hit on its mob after it. 3 votes, at least
 -- 75% of them for one school, and that's the spell's school.
+-- (1.33.1) Votes go on after a school is learned: one learned wrongly is replaced by three of four
+-- others (what Spells.lua says isn't voted on). Once learned, its votes start anew.
 local flightVotes = {} -- spell name -> {school -> count, n = total}
 
 local function VoteFlight(plate, school, now)
@@ -1848,10 +1892,16 @@ end
 -- (1.31.16) One vote of a cast for the school its spell hits as, counted with the votes above: 3
 -- for one school, at least 75% of all, and it is learned. Given by the Combat Log's lines
 -- (FFT.SchoolFromLine, FFT.UnlearnedFlight below). A field, not a local: Lua's 200 locals a file.
+-- Can the spell's school still be voted on: not learned yet, or learned and not listed in Spells.lua
+function FFT.SchoolOpen(c)
+    return SpellSchool(c.name) == nil or FFT.SchoolFact(c.name, c.spell) == nil
+end
 function FFT.VoteSchool(c, school, why)
-    if c.voted or SpellSchool(c.name) then return end
+    if c.voted or not FFT.SchoolOpen(c) then return end
+    local known, v = SpellSchool(c.name), flightVotes[c.name]
+    if known == school and not v then return end -- as learned, and nothing says otherwise
     c.voted = true
-    local v = flightVotes[c.name] or {n = 0}
+    v = v or {n = 0}
     flightVotes[c.name] = v
     v[school] = (v[school] or 0) + 1
     v.n = v.n + 1
@@ -1859,7 +1909,9 @@ function FFT.VoteSchool(c, school, why)
     if v[school] >= 3 and v[school] >= 0.75 * v.n then
         FFT.learned.spellSchools = FFT.learned.spellSchools or {}
         FFT.learned.spellSchools[c.name] = school
-        Log("  learned: %s hits as school %d (from %d casts, by your Combat Log lines)", c.name, school, v.n)
+        flightVotes[c.name] = nil
+        Log("  learned: %s hits as school %d (from %d casts%s)", c.name, school, v.n,
+            known and known ~= school and (", was %d"):format(known) or "")
     end
 end
 
@@ -2431,17 +2483,14 @@ FFT.LearnSchool = LearnSchool
 local function NoteMoment(c, plate, school)
     if c.plate ~= plate or not school then return end
     if dots[plate] and dots[plate][c.name] then dots[plate][c.name].confirmed = true end
-    if SpellSchool(c.name) then return end
+    if not FFT.SchoolOpen(c) then return end
     if not c.momentSchools then
         c.momentSchools = {}
         C_Timer.After(0.05, function()
             local only, count = nil, 0
             for sch in pairs(c.momentSchools) do only, count = sch, count + 1 end
-            if count == 1 then
-                FFT.learned.spellSchools = FFT.learned.spellSchools or {}
-                FFT.learned.spellSchools[c.name] = only
-                Log("  learned: %s hits as school %d (its own moment)", c.name, only)
-            end
+            -- (1.33.1) a vote, as everywhere else: one groupmate's hit in that moment had taught it for good
+            if count == 1 then FFT.VoteSchool(c, only, "its own moment") end
         end)
     end
     c.momentSchools[school] = true
@@ -2584,6 +2633,10 @@ end
 -- Used only to choose when hits outnumber your lines in a moment. Kept per session: it depends on
 -- the character's spells.
 local lineSchools = {} -- color key -> school -> count
+-- (1.33.1) for /fft forget: what this session's votes said so far goes too, not only what they taught
+function FFT.ForgetVotes()
+    for _, t in ipairs({flightVotes, minionVotes, lineSchools, FFT.placedVotes, FFT.placedSeen}) do wipe(t) end
+end
 
 local function LineKnows(m, school)
     local s = school and lineSchools[m.key]
@@ -2602,7 +2655,9 @@ end
 function FFT:ClogCheckFilter()
     clog.mode, clog.byEvent, clog.mineColors = nil, nil, nil
     local all = _G.Blizzard_CombatLog_Filters
-    local f = type(all) == "table" and type(all.filters) == "table" and all.filters[all.currentFilter]
+    -- (1.33.1) the one the game applied last (FFT:ClogHook), when it was heard: the Combat Log's
+    -- right-click menu on a unit applies a temporary one and leaves currentFilter as it was
+    local f = clog.applied or type(all) == "table" and type(all.filters) == "table" and all.filters[all.currentFilter]
     local mine, pet = _G.COMBATLOG_FILTER_MINE, _G.COMBATLOG_FILTER_MY_PET
     if type(f) ~= "table" or type(f.filters) ~= "table" or not mine or not pet then
         clog.why = "the game's Combat Log isn't loaded"
@@ -2678,6 +2733,7 @@ end
 -- Turns the messages on (they go off whenever the Combat Log window hides)
 function FFT:ClogStart()
     if not db.useCombatLog then clog.mode = nil; clog.why = "turned off in the options"; return end
+    if not db.enabled then clog.mode = nil; clog.why = "the addon is off"; return end -- (1.33.1)
     self:ClogCheckFilter()
     if not clog.mode then return end
     if Plain(C_CombatLog.AreFilteredEventsEnabled()) ~= true then
@@ -2706,9 +2762,28 @@ end
 -- frame later, once the game's own script is through. Not yet seen in game: until a log shows
 -- every "had gone off" line "seen by the switch", a fight keeps the old look (FFT:ClogFight), and
 -- a fight's start still checks (FFT:ClogStart).
+-- (1.33.1) And a filter picked (its button on the Combat Log tab) or changed while playing is checked
+-- at once: the game's own code hands each one it uses to C_CombatLog.ApplyFilterSettings
+-- (Blizzard_CombatLog.lua, Blizzard_CombatLog_QuickButton_OnClick). Before, only as the next fight began:
+-- with "What happened to me?" picked in a fight your spells had no lines any more, and a line about a
+-- hit on you gave someone else's hit to you.
 function FFT:ClogHook()
     if clog.hooked or not hooksecurefunc or type(C_CombatLog.SetFilteredEventsEnabled) ~= "function" then return end
     clog.hooked = true
+    if type(C_CombatLog.ApplyFilterSettings) == "function" then
+        hooksecurefunc(C_CombatLog, "ApplyFilterSettings", function(settings)
+            if IsSecret(settings) or type(settings) ~= "table" then return end
+            clog.applied = settings
+            if clog.checking then return end
+            clog.checking = true
+            C_Timer.After(0, function()
+                clog.checking = false
+                if not (db and db.enabled) then return end
+                FFT:ClogStart()
+                Log("the Combat Log's filter was changed: %s", FFT:ClogStatus())
+            end)
+        end)
+    end
     hooksecurefunc(C_CombatLog, "SetFilteredEventsEnabled", function(on)
         if (not IsSecret(on) and on) or clog.pending then return end
         clog.pending = true
@@ -2739,7 +2814,7 @@ for _, name in ipairs({"OwnFilterInUse", "OwnFilterReady", "SetupReminder", "Wri
     "ApplyBlizzardText", "ApplyBlizzardCombatTextFrame", "CombatTextState", "RestoreBlizzardTextForLogout",
     "LogCombatTextCVars", "ResetBlizzardCVars", "TotemPlatesReminder", "EnemyPlatesNotice", "ListCVars",
     "FeedWanted", -- GameSettings.lua
-    "SeedSpell", "SeedMinion", "NoDamage", "NoDirectHit", "GivesCombo", "MomentFact", "TrapFor", "UnseenSearing",
+    "SeedSpell", "SchoolFact", "SeedMinion", "NoDamage", "NoDirectHit", "GivesCombo", "MomentFact", "TrapFor", "UnseenSearing",
     "FixedBeat", "NeverTicks", "NoteHaste", "HastenedOff",
     "BuffStrikes", "SpellStatus", -- Spells.lua (1.31.70)
     "ClassProc", "NoteProc", -- Classes.lua (1.31.71)
@@ -2786,7 +2861,7 @@ function FFT:FallbackNotice()
     fallbackNoticed = true
     local status = self:ClogStatus()
     Print("Combat Log: " .. status)
-    Print("  " .. (db.fallbackV2 and "Until it's back, only hits that are surely yours show, so fewer numbers show."
+    Print("  " .. (db.fallbackV2 and "Until it's back, only hits that are surely yours show, so fewer numbers show, and heals go by your casts."
         or "Until it's back, your hits are matched by your swings, casts and threat, less surely in a group.")
         .. " /fft clog checks it again, /fft status says more. (Said once per session.)")
     Log("fallback notice said: %s", status)
@@ -2795,6 +2870,9 @@ end
 -- A Combat Log message: keep it if it's one of yours
 -- Second value (1.21.0): true when every event of that color is periodic (a DoT's tick)
 -- Third value (1.31.23): true when every event of that color is a damage shield's
+-- (1.33.1) nil: a color none of the filter's events has, so not a line of it (another filter's, picked
+-- just now). Before, "any": it could stand for any hit. The grey the game gives an event with no color
+-- of its own (CombatLogProcessor) still can be one of yours in a filter of the player's.
 local function ClogKind(r, g, b)
     if not clog.byEvent then return "any", false, false end
     local kind, periodic, shield
@@ -2806,6 +2884,7 @@ local function ClogKind(r, g, b)
             shield = (shield == nil or shield) and e.shield
         end
     end
+    if not kind and not SameColor({r = 0.5, g = 0.5, b = 0.5}, r, g, b) then return nil end
     return kind or "any", periodic == true, shield == true
 end
 
@@ -3058,8 +3137,12 @@ function FFT:OnClogMessage(r, g, b, order)
         return
     end
     local now = GetTime()
-    clog.ownSinceMsg = 0
     local kind, periodic, shield = ClogKind(r, g, b)
+    if not kind then
+        if logging then Log("a Combat Log line of a color the filter doesn't use (%.2f %.2f %.2f): left out", r, g, b) end
+        return
+    end
+    clog.ownSinceMsg = 0
     local proc = kind == "cast" and FFT.procCastAt and math.abs(now - FFT.procCastAt) <= SAME_FRAME or nil
     if proc then FFT.procCastAt = nil end -- (1.31.0) one line for one notice (FFT.NoteProcCast)
     clogMsgs[#clogMsgs + 1] = {t = now, kind = kind, periodic = periodic, key = ("%.2f %.2f %.2f"):format(r, g, b),
@@ -3136,6 +3219,17 @@ function FFT:ClogHealMixed(now, within)
         end
     end
     return heal and hot
+end
+-- (1.33.1) How many heal lines of yours of this moment no heal has taken yet: at once (or of a kind the
+-- colors can't tell), and ticks
+function FFT:ClogHealLines(now)
+    local heals, ticks = 0, 0
+    for _, m in ipairs(clogMsgs) do
+        if not m.used and math.abs(m.t - now) <= CLOG_WINDOW then
+            if m.kind == "heal" or m.kind == "any" then heals = heals + 1 elseif m.kind == "hot" then ticks = ticks + 1 end
+        end
+    end
+    return heals, ticks
 end
 FFT.CLOG_WINDOW = CLOG_WINDOW
 
@@ -3429,6 +3523,24 @@ end
 -- (a totem's Fire hit and a hunter's Nature hit in one frame with one line of yours). Each batch
 -- is decided once, CLOG_WINDOW after its first hit (no second look, see ClogDecide).
 local clogPending = {}
+-- (1.33.1) A nameplate's frame comes with another mob: what you did at the old one, and hits still being
+-- decided, no longer count for this frame. Before, a groupmate's hit on the new mob at the moment your
+-- swing at the old one would have landed was shown as yours. The same mob back (its GUID, hidden in
+-- dungeons) keeps them.
+FFT.goneGuid = setmetatable({}, {__mode = "k"}) -- plate -> the GUID of the mob it had last
+function FFT.NewMob(plate, unit)
+    local ok, guid = pcall(UnitGUID, unit)
+    guid = ok and Plain(guid) or nil
+    if guid and FFT.goneGuid[plate] == guid then return end
+    FFT.TextsToSpot(plate)
+    local gone = {IsShown = function() return false end} -- stands for the old mob's plate
+    FFT.critAt[gone], FFT.critAt[plate] = FFT.critAt[plate], nil
+    local function Untie(list)
+        for _, x in ipairs(list) do if x.plate == plate then x.plate = gone end end
+    end
+    for _, sw in ipairs(swings) do if sw.cands then Untie(sw.cands) end end
+    for _, list in ipairs({swings, ownCasts, minionCasts, clogPending}) do Untie(list) end
+end
 
 -- (1.31.68) A spell seen with a cast bar (Procs.lua keeps FFT.learned.castBarSpells): a bolt, whose miss
 -- comes when it lands, not in its cast's frame. The game's files: 58 of 58 misses of Frostbolt and
@@ -3471,7 +3583,7 @@ end
 -- who: "pet" for your pet's hit (its color)
 local function ShowClogHit(p, why, who)
     if p.hit.crit then FFT.critAt[p.plate] = GetTime() end -- (1.31.11) also when not drawn
-    if plates[p.plate] == p.st or FFT.ToSpot(p.plate) then return ShowHit(p.plate, p.hit, why, who) end
+    if plates[p.plate] == p.st or FFT.ToSpot(p.plate) or FFT.NotDrawn(p.hit) then return ShowHit(p.plate, p.hit, why, who) end
     -- (1.31.16) Where the plate's place couldn't be read (dungeons: positions are secret), at the
     -- damage position: before, such a number was only logged. The author's two dungeon logs of
     -- 2026-11-13 lost 9 that way, all swings decided 0.2 s or more after the hit, the mob dead by then.
@@ -3481,7 +3593,6 @@ local function ShowClogHit(p, why, who)
         key, where = "damage", "shown at the damage position"
     end
     Log("  show %s (%s; its nameplate went away, %s%s)%s", S(p.hit.text), why, where, FFT.IconNote(p.hit), FFT.Which(p.hit))
-    if FFT:TooSmall(p.hit.amount) then return end
     local color = p.hit.color
     if who == "pet" and db.schoolColors and not p.hit.miss then color = Color("colorPet") end
     FFT:Show(nil, p.hit.text, color, p.hit.crit, HitOpts(p.hit, {anchorX = ax, anchorY = ay, key = key}))
@@ -3606,8 +3717,10 @@ function FFT.UnlearnedFlight(p)
     local cast, casts = nil, 0
     for _, c in ipairs(ownCasts) do
         local dt = p.now - c.t
+        -- (1.33.1) or learned as another school than this hit's, not from Spells.lua: this hit is a vote
+        -- against it (FFT.VoteSchool)
         if not c.landed and c.sent ~= false and c.plate == p.plate and dt > SAME_MOMENT and dt <= FLIGHT_WINDOW
-            and SpellSchool(c.name) == nil then
+            and SpellSchool(c.name) ~= school and FFT.SchoolOpen(c) then
             casts, cast = casts + 1, c
         end
     end
@@ -4304,10 +4417,11 @@ end
 function FFT.Owed(p)
     if not FFT.OnlyYours(p.plate, p.now) then return nil end
     local hit = p.hit
-    -- its line a frame or a few after it
+    -- its line a frame or a few after it; (1.33.1) a miss's before it too (your totem's bolt resisted): one
+    -- left over was taken for someone else's, and your next swing at the mob dropped
     for _, m in ipairs(clogMsgs) do
         local d = m.t - p.now
-        if not m.used and not m.shield and d > 0 and d <= CLOG_WINDOW and KindFits(m.kind, hit)
+        if not m.used and not m.shield and (d > 0 or hit.miss and d >= -CLOG_WINDOW) and d <= CLOG_WINDOW and KindFits(m.kind, hit)
             and m.kind == (hit.miss and "miss" or "damage") then
             FFT.IconFor(p, m)
             m.used = true
@@ -4354,6 +4468,56 @@ function FFT.Owed(p)
     end
 end
 
+-- (1.33.1) Is a hit that took a line of yours your pet's ability (Claw, Firebolt)? The addon's filter
+-- lets its lines through as yours. Its cast tells it (UNIT_SPELLCAST_SUCCEEDED for "pet"): in the hit's
+-- moment (a Claw's hit comes 0-0.02 s after its cast, some 0.1 s), or up to a second before one of its
+-- learned school (a bolt), while nothing of yours could have made the hit too: then it stays yours, so
+-- "Include pet damage" off doesn't hide your own. A tick never counts: nothing tells the pet's from yours.
+-- A hunter's two 2026-12-08 logs with the game's files: 141 of the 147 Claws and Bites that took a line,
+-- and one Multi-Shot of theirs, its second mob struck as the pet cast.
+-- air: what ClogFind found on its way with the line. Asked before the marks, as FFT.IconFor.
+FFT.PET_MOMENT = 0.03
+function FFT.PetHit(p, m, air)
+    if m.shield or m.periodic or IsMelee(m) then return false end
+    if air and air.unit ~= "pet" then return false end
+    local now, school = p.now, (not p.hit.miss) and p.hit.school or nil
+    local function Fits(known) return school == nil or known == nil or known == school end
+    local close, bolt = nil, air
+    for _, c in ipairs(minionCasts) do
+        local dt, known = now - c.t, MinionSchool(c.id)
+        -- one hit a cast, or one each on several mobs in one frame
+        if c.unit == "pet" and Fits(known) and not (c.petAt and (c.petPlate == p.plate or now - c.petAt > SAME_FRAME)) then
+            if dt >= -SAME_FRAME and dt <= FFT.PET_MOMENT then
+                close, c.petAt, c.petPlate = c, now, p.plate
+            elseif dt > 0 and dt <= MINION_WINDOW and school and known then
+                bolt = bolt or c
+            end
+        end
+    end
+    if not close and not bolt then return false end
+    if (FFT.ClassProc(p, m) or 0) > 0 then return false end
+    for _, u in ipairs(FFT.untargeted) do
+        local ms = FFT.MomentSchool(u.name)
+        if math.abs(now - u.t) <= FFT.MOMENT_SPELL and ms ~= false and Fits(ms) then return false end
+    end
+    for _, c in ipairs(ownCasts) do
+        local dt = now - c.t
+        if Fits(SpellSchool(c.name)) and (school == nil or not FFT.NoDirectHit(c.name)) and ((dt >= -SAME_FRAME and dt <= FFT.PET_MOMENT)
+            -- landed already, but on another mob: your Multi-Shot strikes several
+            or (not close and dt > 0 and dt <= FLIGHT_WINDOW and (not c.landed or (c.plate ~= p.plate and dt <= 1.5)))) then
+            return false
+        end
+    end
+    if close then return true end
+    local ch = FFT.channel
+    if ch and Fits(SpellSchool(ch.name)) and (not ch.stop or now <= ch.stop + FFT.CHANNEL_AFTER) then return false end
+    for _, sw in ipairs(swings) do
+        if sw.ranged and school == 1 and now - sw.t <= FLIGHT_WINDOW then return false end
+    end
+    bolt.petAt, bolt.petPlate = now, p.plate
+    return true
+end
+
 local function ClogDecide(p)
     if p.emptyOf and SWING_QUICK.ByCast(p.emptyOf) then
         return Log("  drop %s (the empty report before your %s's hit)%s", S(p.hit.text), p.emptyOf.castIn.name, FFT.Which(p.hit))
@@ -4386,6 +4550,7 @@ local function ClogDecide(p)
     if m then
         m.used = true
         FFT.IconFor(p, m) -- (1.31.62) before the marks below: what it used must still count
+        local pet = FFT.PetHit(p, m, air)
         local school = (not p.hit.miss) and p.hit.school or nil
         local totem = false
         -- one hit and one line alone in their moment: that color stood for this school
@@ -4405,7 +4570,7 @@ local function ClogDecide(p)
                 if math.abs(p.now - c.t) <= SAME_MOMENT then ownNow = true end
             end
             if not ownNow and school then VoteMinion(p.plate, p.hit, p.now) end
-            totem = SWING_QUICK.TotemHit(p, m) -- before MarkLanded: a cast still on its way counts
+            totem = not pet and SWING_QUICK.TotemHit(p, m) -- before MarkLanded: a cast still on its way counts
             if not totem then FFT.SchoolFromLine(p, m, lonely) end -- (1.31.16) before MarkLanded too
             local minionsOwn = false -- (1.31.31) your pet's or totem's attack of this school in the hit's frame
             for _, c in ipairs(minionCasts) do
@@ -4423,8 +4588,12 @@ local function ClogDecide(p)
             p.hit.icon = nil
             FFT.TotemIcon(p)
         end
-        ShowClogHit(p, ("your Combat Log line, %+.3fs%s"):format(m.t - p.now,
-            air and (", while your " .. (air.name or "spell") .. " was on its way") or ""))
+        local why = ("your Combat Log line, %+.3fs%s"):format(m.t - p.now,
+            air and (", while your " .. (air.name or "spell") .. " was on its way") or "")
+        if pet and not db.showPet then
+            return Log("  drop %s (your pet's ability, but pets are off: %s)%s", S(p.hit.text), why, FFT.Which(p.hit))
+        end
+        ShowClogHit(p, why, pet and "pet" or nil)
         if totem then
             Log("  Windfury's hit with its line, just after your swing or cast (the totem's own, or an attack that killed)")
             if FFT.OnWindfury then FFT:OnWindfury() end
@@ -5161,7 +5330,6 @@ local function BuildHit(action, flag, amount, school)
         -- (1.33.0) ABSORB: all of it absorbed, the amount a hidden 0 (a partly absorbed hit has no flag:
         -- the author's 2026-12-26 battleground log with the game's file). Its line is a miss line.
         if Plain(amount) == 0 or flag == "ABSORB" then
-            if not db.showMisses then return nil end
             return {text = flag and _G[flag] or MISS, color = Color("colorMiss"), miss = true, school = Plain(school)}
         end
         local swing = Plain(school) == 1 and GetTime() - lastCast > SAME_MOMENT
@@ -5175,7 +5343,6 @@ local function BuildHit(action, flag, amount, school)
             blocked = (flag == "BLOCK_REDUCED"),
         }
     elseif MISS_ACTIONS[action] then
-        if not db.showMisses then return nil end
         return {text = _G[action] or action, color = Color("colorMiss"), miss = true, school = Plain(school),
             attack = action == "PARRY" or action == "DODGE" or action == "MISS" or action == "BLOCK"} -- (1.32.3) FFT.IconFor
     end
@@ -5188,6 +5355,7 @@ function FFT:OnUnitCombat(unit, action, flag, amount, school)
     if unit == "player" then
         -- (1.22.0) ENERGIZE: power you gain; Blizzard's CombatFeedback.lua draws it (amount, CRITICAL)
         if Plain(action) == "ENERGIZE" then return self:OnPowerGain(flag, amount) end
+        FFT.attackedAt = GetTime() -- (1.33.1) a shield spike strikes back then (Classes.lua)
         return self:OnIncoming(action, flag, amount, school)
     end
     if unit == "pet" then return self:OnIncoming(action, flag, amount, school, true) end -- (1.31.66)
@@ -5217,11 +5385,8 @@ function FFT:OnUnitCombat(unit, action, flag, amount, school)
     if not hit then return end
 
     local isTarget = (plate == FFT.TargetPlate())
-    if db.scope == "all" then
-        return ShowHit(plate, hit, "all enemies")
-    elseif db.scope == "target" and not isTarget then
-        return
-    end
+    if db.scope == "all" then return ShowHit(plate, hit, "all enemies") end
+    hit.other = not isTarget -- (1.33.1) for "Current target only" (FFT.NotDrawn)
 
     local now = GetTime()
     -- The game's Combat Log, when it can tell your actions, decides (see "Combat Log mode")
@@ -5292,17 +5457,7 @@ function FFT:OnInterrupted(unit)
     -- Seen in the logs (2026-11-06, e.g. 339035.520, 339055.014): your Earth Shock's interrupt
     -- line (1.00 0.45 0.10) came in the same moment as the mob's UNIT_SPELLCAST_INTERRUPTED, logged
     -- just after it, so this waits CLOG_WINDOW before deciding.
-    if self:ClogActive() and self:ClogKindsKnown() then
-        C_Timer.After(CLOG_WINDOW, function()
-            local d = self:ClogTakeInterruptLine(now)
-            if not d then
-                return Log("%s interrupted: not yours (no interrupt line of yours)", unit)
-            end
-            Log("%s interrupted: yours (Combat Log line, %+.3fs)", unit, d)
-            if plates[plate] == st and plate:IsShown() then FFT.ShowInterrupted(plate) end
-        end)
-        return
-    end
+    if self:ClogActive() and self:ClogKindsKnown() then return FFT.DecideStop(unit, plate, "cast", 0) end
     local mine = now - lastCast <= INTERRUPT_WINDOW
         and (plate == FFT.TargetPlate() or (st and st.lastMine and now - st.lastMine <= 1))
     Log("%s interrupted, your last cast %.2fs ago: %s", unit, now - lastCast, mine and "yours" or "not yours")
@@ -5314,8 +5469,31 @@ end
 -- interruptedBy == nil). In the author's 2026-12-26 battleground log 3 of 3 interrupted Mind Flays
 -- brought an interrupt line and no text. Who did it may be hidden, so only that line says it's yours:
 -- without the Combat Log nothing is shown. Decided just after OnInterrupted, whose cast takes the line
--- first; with several channels ending in that moment, only the one on the mob your cast was at.
-FFT.channelStops = {}
+-- first; with several ending in that moment, only the one on the mob your cast was at ((1.33.1) casts
+-- too: a groupmate's interrupt up to 0.06 s before yours took your line).
+FFT.stops = {} -- casts and channels cut short in the last second: {t, plate, what}
+function FFT.DecideStop(unit, plate, what, wait)
+    local now, st, stops = GetTime(), plates[plate], FFT.stops
+    while stops[1] and now - stops[1].t > 1 do table.remove(stops, 1) end
+    stops[#stops + 1] = {t = now, plate = plate, what = what}
+    C_Timer.After(CLOG_WINDOW + wait, function()
+        local function CastAt(where)
+            for _, c in ipairs(ownCasts) do
+                if c.plate == where and math.abs(c.t - now) <= CLOG_WINDOW then return true end
+            end
+            return false
+        end
+        local others, atIt = false, CastAt(plate)
+        for _, x in ipairs(stops) do
+            if x.plate ~= plate and math.abs(x.t - now) <= CLOG_WINDOW and (x.what == what or CastAt(x.plate)) then others = true end
+        end
+        if others and not atIt then return Log("%s's %s stopped, another's too: can't tell which", unit, what) end
+        local d = FFT:ClogTakeInterruptLine(now)
+        if not d then return Log("%s's %s stopped: not yours (no interrupt line of yours)", unit, what) end
+        Log("%s's %s interrupted: yours (Combat Log line, %+.3fs)", unit, what, d)
+        if plates[plate] == st and plate:IsShown() then FFT.ShowInterrupted(plate) end
+    end)
+end
 function FFT:OnChannelStop(unit, interruptedBy)
     if not (db.enabled and db.showInterrupts) then return end
     if IsSecret(unit) or type(unit) ~= "string" or not unit:find("^nameplate") then return end
@@ -5323,23 +5501,7 @@ function FFT:OnChannelStop(unit, interruptedBy)
     if not (self:ClogActive() and self:ClogKindsKnown()) then return end
     local plate = PlateOf(unit)
     if not plate or Plain(UnitCanAttack("player", unit)) == false then return end
-    local now, st, stops = GetTime(), plates[plate], FFT.channelStops
-    while stops[1] and now - stops[1].t > 1 do table.remove(stops, 1) end
-    stops[#stops + 1] = {t = now, plate = plate}
-    C_Timer.After(CLOG_WINDOW + 0.02, function()
-        local others, atIt = false, false
-        for _, x in ipairs(stops) do
-            if x.plate ~= plate and math.abs(x.t - now) <= CLOG_WINDOW then others = true end
-        end
-        for _, c in ipairs(ownCasts) do
-            if c.plate == plate and math.abs(c.t - now) <= CLOG_WINDOW then atIt = true end
-        end
-        if others and not atIt then return Log("%s's channel stopped, another's too: can't tell which", unit) end
-        local d = self:ClogTakeInterruptLine(now)
-        if not d then return Log("%s's channel stopped: not yours (no interrupt line of yours)", unit) end
-        Log("%s's channel interrupted: yours (Combat Log line, %+.3fs)", unit, d)
-        if plates[plate] == st and plate:IsShown() then FFT.ShowInterrupted(plate) end
-    end)
+    FFT.DecideStop(unit, plate, "channel", 0.02)
 end
 
 ------------------------------------------------------------------------
@@ -5556,6 +5718,10 @@ function FFT:Listen()
         local on = l.wanted(db) and true or false
         if on ~= l.on then FFT.ListenTo(l, on) end
     end
+    if FFT.EndRowsOff then FFT.EndRowsOff() end -- (1.33.1) procs kept on screen by what is now off
+    local was = FFT.wasEnabled
+    FFT.wasEnabled = db.enabled and true or false
+    if was ~= nil and was ~= FFT.wasEnabled then FFT:ClogStart() end -- (1.33.1) the Combat Log is used only while on
 end
 
 ------------------------------------------------------------------------
@@ -5605,7 +5771,7 @@ events:SetScript("OnEvent", function(_, event, ...)
         local unit = ...
         if db and not IsSecret(unit) then
             local plate = PlateOf(unit)
-            if plate then plates[plate] = nil; PlateState(plate, unit) end
+            if plate then plates[plate] = nil; PlateState(plate, unit); FFT.NewMob(plate, unit) end
             if plate and FFT.targetKey and FFT.IsTarget(unit) then FFT.Rekey(FFT.targetKey, plate) end -- (1.30.0)
             if plate then FFT.PlateCame(plate, unit) end -- (1.32.3)
             FFT:OnMinionPlateAdded(unit)
@@ -5626,6 +5792,7 @@ events:SetScript("OnEvent", function(_, event, ...)
         if plate then
             DetachPlate(plate)
             plates[plate] = nil
+            FFT.goneGuid[plate] = FFT.plateGuid[plate]
             -- (1.31.70) its next mob starts anew; your swings keep it for their own (FFT.Adopt)
             for _, sw in ipairs(swings) do if sw.plate == plate then sw.sharedAt = FFT.sharedAt[plate] end end
             FFT.sharedAt[plate] = nil

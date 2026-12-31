@@ -23,5 +23,8 @@ jobs:
       - name: Test suite (exact checks, sim/tests.lua)
         run: lua5.3 sim/tests.lua
 
+      - name: Test suite on Lua 5.1, the game's own
+        run: lua5.1 sim/tests.lua
+
       - name: "Simulator: exact counts (sim/baseline.lua), solo >= 98% shown and nothing wrong"
         run: lua5.3 sim/run.lua --check

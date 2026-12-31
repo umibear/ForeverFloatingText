@@ -14,8 +14,19 @@ jobs:
   test:
     uses: ./.github/workflows/test.yml
 
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: The tag is the version in the .toc
+        run: |
+          version=$(sed -n 's/^## Version: *//p' ForeverFloatingText.toc | tr -d '\r')
+          echo "tag $GITHUB_REF_NAME, .toc $version"
+          test "$GITHUB_REF_NAME" = "v$version"
+
   release:
-    needs: test
+    needs: [test, version]
     runs-on: ubuntu-latest
     env:
       GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}

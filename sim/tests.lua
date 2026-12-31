@@ -1,10 +1,11 @@
 -- Forever Floating Text's test suite: exact checks, each a short scripted moment of play run
 -- through the addon's real code in the fake game (wowstub.lua). Run from the addon's folder:
---   lua5.3 sim/tests.lua
+--   lua5.3 sim/tests.lua     (or lua5.1, the game's)
 -- Exits with 1 if any test fails. Every test also fails on any Lua error during it: the fake
 -- game's hidden values throw when compared or used in math, as the game's do.
 -- The timings in these tests are the ones measured in the author's logs (dates in the names).
 
+local load = loadstring or load -- 5.1's load takes no text
 local READ = READ_FILE or function(path)
     local f = assert(io.open(path, "rb"), "can't open " .. path .. " (run from the addon's folder)")
     local text = f:read("*a")
@@ -22,6 +23,7 @@ local G -- the current test's game
 
 local function NewGame(opt)
     opt = opt or {}
+    math.randomseed(1) -- every test with the same numbers, whichever run before it
     assert(load(READ("sim/wowstub.lua"), "@wowstub.lua"))()
     function hooksecurefunc(t, name, fn)
         local orig = t[name]
@@ -35,7 +37,7 @@ local function NewGame(opt)
     function UnitPowerType() return 0, "MANA" end
     local feed = {n = 0}
     C_CombatText = {
-        GetCurrentEventInfo = function() return table.unpack(feed, 1, feed.n) end,
+        GetCurrentEventInfo = function() return unpack(feed, 1, feed.n) end,
         GetActiveUnit = function() return "player" end, SetActiveUnit = function() end,
     }
     local form
@@ -91,6 +93,7 @@ local function NewGame(opt)
     SIM.spells[133] = {name = "Fireball", harmful = true}
     SIM.Fire("ADDON_LOADED", ADDON)
     if opt.ownFilter ~= false then FFT:WriteOwnClogFilter() end -- as the addon did at the last logout
+    SIM.inCombat = opt.inCombat or false -- a /reload in a fight
     SIM.Fire("PLAYER_LOGIN")
     SlashCmdList.FOREVERFLOATINGTEXT("debug")
     SIM.Fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
@@ -221,6 +224,95 @@ Test("every logout puts the player's own settings back, and the next login hides
     for k, v in pairs(OWN) do Eq(SIM.cvars[k], v, k .. " after a /reload in combat") end
 end)
 
+-- (1.33.1) UNIT_COMBAT's amounts are always hidden: the game shortens them itself
+Test("\"Abbreviate large numbers\" shortens hidden amounts from 10,000, and leaves the others whole", function()
+    local function Drawn(short, amount)
+        NewGame()
+        ForeverFloatingTextDB.shortNumbers = short
+        ForeverFloatingTextDB.damageIcons = false
+        At(1, function() Cast(8042); Line("SPELL_DAMAGE"); Hit("nameplate1", 8, "", amount) end)
+        Run(3)
+        for _, s in ipairs(Shown()) do if s.text ~= "+Combat" then return tostring(SIM.Reveal(s.text)) end end
+    end
+    Eq(Drawn(true, 12345), "12.3K", "12,345")
+    Eq(Drawn(true, 10000), "10K", "10,000")
+    Eq(Drawn(true, 9999), "9999", "under 10,000")
+    Eq(Drawn(true, 1500000), "1.5M", "millions")
+    Eq(Drawn(false, 12345), "12345", "option off")
+end)
+Test("large numbers: whole when the game takes no abbreviation rows", function()
+    NewGame()
+    CreateAbbreviateConfig = function() error("not allowed") end
+    Eq(SIM.Reveal(G.ns.FormatAmount(SIM.Secret(12345))), 12345, "hidden")
+    Eq(G.ns.FormatAmount(12345), 12345, "readable")
+end)
+
+-- (1.33.1) The next login's game: the settings as they are now, some changed meanwhile
+local function NextLogin(changed)
+    local cvars, db = {}, ForeverFloatingTextDB
+    for k, v in pairs(SIM.cvars) do cvars[k] = v end
+    for k, v in pairs(changed or {}) do cvars[k] = v end
+    NewGame({cvars = cvars, db = db})
+end
+
+Test("a Blizzard setting the player changed while the addon was off stays theirs", function()
+    NewGame({cvars = OWN})
+    SIM.Fire("PLAYER_LOGOUT")
+    NextLogin({floatingCombatTextCombatDamage_v2 = "0", enableFloatingCombatText = "1"})
+    SIM.Fire("PLAYER_LOGOUT")
+    Eq(SIM.cvars.floatingCombatTextCombatDamage_v2, "0", "damage numbers, turned off")
+    Eq(SIM.cvars.enableFloatingCombatText, "1", "text over you, turned on")
+    Eq(SIM.cvars.floatingCombatTextEnergyGains_v2, "0", "energy gains, not touched")
+end)
+
+Test("a Blizzard setting the player changes while playing stays theirs", function()
+    NewGame({cvars = OWN})
+    SIM.cvars.enableFloatingCombatText = "0" -- as it was before the addon turned it on
+    SIM.cvars.floatingCombatTextCombatState_v2 = "1"
+    SIM.Fire("PLAYER_LOGOUT")
+    Eq(SIM.cvars.floatingCombatTextCombatState_v2, "1", "after logout")
+    NextLogin()
+    Eq(SIM.cvars.floatingCombatTextCombatState_v2, "0", "hidden again at the next login")
+    SIM.cvars.floatingCombatTextCombatState_v2 = "1"
+    SlashCmdList.FOREVERFLOATINGTEXT("off")
+    Eq(SIM.cvars.floatingCombatTextCombatState_v2, "1", "with the addon turned off")
+    Eq(SIM.cvars.enableFloatingCombatText, "0", "text over you")
+end)
+
+Test("after a crash the addon's own values aren't taken for the player's", function()
+    NewGame({cvars = OWN})
+    NextLogin() -- no logout: the game kept the addon's values
+    SIM.Fire("PLAYER_LOGOUT")
+    for k, v in pairs(OWN) do Eq(SIM.cvars[k], v, k) end
+end)
+
+Test("a /reload in a fight, and another before it ends: the player's settings are kept", function()
+    NewGame({cvars = OWN})
+    SIM.inCombat = true
+    SIM.Fire("PLAYER_LOGOUT")
+    local cvars, db = {}, ForeverFloatingTextDB
+    for k, v in pairs(SIM.cvars) do cvars[k] = v end
+    NewGame({cvars = cvars, db = db, inCombat = true})
+    Eq(SIM.cvars.floatingCombatTextCombatDamage_v2, "0", "hidden in the fight too")
+    SIM.Fire("PLAYER_LOGOUT")
+    Eq(SIM.cvars.floatingCombatTextCombatDamage_v2, "1", "the player's again")
+    NextLogin()
+    Eq(SIM.cvars.floatingCombatTextCombatDamage_v2, "0", "hidden after it")
+    SIM.Fire("PLAYER_LOGOUT")
+    for k, v in pairs(OWN) do Eq(SIM.cvars[k], v, k) end
+end)
+
+Test("/fft reset puts back every setting the addon changes, and off leaves the defaults", function()
+    local changed = {}
+    for k, v in pairs(OWN) do changed[k] = v == "1" and "0" or "1" end
+    NewGame({cvars = changed})
+    C_CVar.GetCVarDefault = function(name) return OWN[name] or "1" end
+    SlashCmdList.FOREVERFLOATINGTEXT("reset")
+    Eq(SIM.cvars.floatingCombatTextCombatDamage_v2, "0", "hidden again while the addon is on")
+    SlashCmdList.FOREVERFLOATINGTEXT("off")
+    for k, v in pairs(OWN) do Eq(SIM.cvars[k], v, k) end
+end)
+
 Test("turning the addon off gives Blizzard's settings back at once", function()
     NewGame({cvars = OWN})
     ForeverFloatingTextDB.enabled = false
@@ -261,7 +353,7 @@ Test("Mana Spring ticks show, hidden or not; a gain of 0 doesn't", function()
     Eq(#p, 2, "gains shown")
     Eq(p[1].fmt, "+%s Mana", "named by the game's string")
     Eq(p[1].args[1], 10, "the amount")
-    Eq(p[2].args[1], 10, "a hidden amount, drawn as it is")
+    Eq(p[2].args[1], "10", "a hidden amount, drawn whole (the game's own text of it, 1.33.1)")
 end)
 
 -- (1.32.3) the author's 2026-12-23 log: each Claw's combo point showed as "+1 Energy"
@@ -731,7 +823,7 @@ Test("a mob's heal on itself never takes your heal line: the groupmate's heal do
     local s = Shown("damage")[1]
     Eq(#Shown("damage"), 1, "one heal shown, at the damage spot: your groupmate has no nameplate")
     for _, x in ipairs(Shown()) do Ok(not x.plate, "nothing over the mob") end
-    Eq(s.args[1], 336, "the groupmate's heal")
+    Eq(s.args[1], "336", "the groupmate's heal")
     Eq(s.args[2], "Friend", "with the name")
     local log = table.concat(ForeverFloatingTextLog.lines, "\n")
     Ok(log:find("nameplate1 heal .-: not yours %(a unit you can attack%)"), "the mob's heal: not yours, said why")
@@ -1068,7 +1160,7 @@ Test("heal icons: a Drink cast on no one, or a spell the game cast itself, doesn
     SIM.spells[1295324] = {name = "(DNT) Bounce", helpful = true, icon = 2014}
     local function Tick(unit) Line("SPELL_PERIODIC_HEAL"); HealOn(unit, 80) end
     At(1, function() CastOn(10463, nil) end)
-    At(1.5, function() CastOn(430, "") end)                                       -- on no one
+    At(1.5, function() CastOn(430, SIM.Secret("")) end)                           -- on no one: hidden, as in game (1.33.1)
     At(2, function() SIM.Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-3-0-0-1295324-99", 1295324) end)
     At(2.7, function() Tick("party1") end)                                         -- the totem's
     At(4.7, function() Tick("party2") end)                                         -- the totem's
@@ -1096,7 +1188,8 @@ Test("with no Combat Log lines, a fire hit just after your swing is your proc in
 end)
 
 -- (1.32.2) the author's 2026-12-15 raid: a Lesser Healing Wave whose heal line came in a crowd (two
--- heals, one line: not told) counted as a spell that might tick for 30 s
+-- heals, one line: not told) counted as a spell that might tick for 30 s. (1.33.1) such a crowd is told
+-- now, so here the line comes with no number (the heal's own never came as UNIT_COMBAT)
 Test("heal icons: a heal that only heals at once (Lesser Healing Wave), its line not told, doesn't keep the totem's ticks from its icon", function()
     NewGame()
     TwoFriends()
@@ -1106,8 +1199,8 @@ Test("heal icons: a heal that only heals at once (Lesser Healing Wave), its line
     SIM.spells[2000] = {name = "Some Heal", helpful = true, icon = 2016}   -- a heal the addon knows nothing of
     local function Tick(unit) Line("SPELL_PERIODIC_HEAL"); HealOn(unit, 80) end
     At(1, function() CastOn(10463, nil) end)
-    At(2, function() CastOn(8008, "Friend"); Line("SPELL_HEAL"); HealOn("party1", 500); HealOn("party1", 300) end)
-    At(3, function() CastOn(2000, "Other"); Line("SPELL_HEAL"); HealOn("party2", 500); HealOn("party2", 300) end)
+    At(2, function() CastOn(8008, "Friend"); Line("SPELL_HEAL") end)
+    At(3, function() CastOn(2000, "Other"); Line("SPELL_HEAL") end)
     At(4.7, function() Tick("party1") end)                                -- the totem's
     At(6.7, function() Tick("party2") end)                                -- Some Heal could tick: none
     Run(8)
@@ -1147,7 +1240,50 @@ Test("in a moment of more heals than lines, a unit takes no more heal lines than
     end)
     Run(2)
     Eq(ShownOn(), "Friend Other Third", "the jumps shown, not the stranger's")
-    Eq(HealFmts(), "+%s %s | |T2002:0|t +%s %s | |T2002:0|t +%s %s", "two heals on Friend: no icon there")
+    -- (1.33.1) the line taken is Chain Heal's whichever of Friend's two heals took it
+    Eq(HealFmts(), "|T2002:0|t +%s %s | |T2002:0|t +%s %s | |T2002:0|t +%s %s", "icons")
+end)
+
+-- (1.33.1) the author's 2026-12-27 raid (45109.350 Demonic Rune, 45839.731 Serenity, 45839.845 Second Wind):
+-- cast on no one, their target hidden, each kept the totem's ticks on the whole party from their icon
+Test("heal icons: a cast with a hidden target can tick on you or a pet, not on another player", function()
+    NewGame()
+    TwoFriends()
+    SIM.instance = true
+    SIM.AddUnit("partypet1", {guid = "Pet-0-1-1-1-1-00P1", name = "Wolf"})
+    SIM.spells[10463] = {name = "Healing Stream Totem", icon = 2010}
+    SIM.spells[99001] = {name = "Some Trinket", helpful = true, icon = 2015}
+    local function Tick(unit) Line("SPELL_PERIODIC_HEAL"); HealOn(unit, 80) end
+    At(1, function() CastOn(10463, nil) end)
+    At(1.5, function() CastOn(99001, SIM.Secret("")) end)
+    At(2.7, function() Tick("party1") end)
+    At(4.7, function() Tick("party2") end)
+    At(6.7, function() Tick("player") end)
+    At(8.7, function() Tick("partypet1") end)
+    Run(10)
+    Eq(HealFmts(), table.concat({"|T2010:0|t +%s %s", "|T2010:0|t +%s %s", "+%s", "+%s %s"}, " | "), "icons")
+end)
+
+-- (1.33.1) the same raid: a stranger's heal on the same one in the same frame took the icon away
+Test("heal icons: a stranger's heal on the same one doesn't take the icon away when your lines are all one spell's", function()
+    NewGame()
+    TwoFriends()
+    SIM.inRaid = true
+    SIM.instance = true
+    SIM.AddUnit("raid7", {guid = "Player-1-000R", name = "Stranger"})
+    SIM.spells[10463] = {name = "Healing Stream Totem", icon = 2010}
+    SIM.spells[408521] = {name = "Riptide", helpful = true, icon = 2003}
+    SIM.spells[331] = {name = "Healing Wave", helpful = true, icon = 2001}
+    ForeverFloatingTextCharDB.healTickers = {Riptide = 3}
+    local function Two(unit, kind) Line(kind); HealOn(unit, 80); HealOn(unit, 95) end
+    At(1, function() CastOn(10463, nil) end)
+    At(2, function() CastOn(331, "Friend"); Two("party1", "SPELL_HEAL") end)           -- Healing Wave
+    At(3.5, function() Two("party2", "SPELL_PERIODIC_HEAL") end)                       -- the totem's
+    At(5, function() CastOn(408521, "Stranger"); CastOn(408521, "Other") end)
+    At(8, function() Two("raid7", "SPELL_PERIODIC_HEAL") end)                          -- Riptide's: the totem can't reach
+    At(11, function() Two("party2", "SPELL_PERIODIC_HEAL") end)                        -- Riptide's or the totem's
+    Run(12)
+    Eq(HealFmts(), table.concat({"|T2001:0|t +%s %s", "|T2010:0|t +%s %s", "|T2003:0|t +%s %s", "+%s %s"}, " | "), "icons")
 end)
 
 Test("in a raid a tick line goes to someone outside your party only when a spell of yours could tick there", function()
@@ -1772,7 +1908,7 @@ end)
 local function AlertTexts()
     local out = {}
     for _, s in ipairs(Shown("alerts")) do
-        local text = s.text or (s.fmt and s.fmt:format(table.unpack(s.args)))
+        local text = s.text or (s.fmt and s.fmt:format(unpack(s.args)))
         if text ~= "+Combat" then out[#out + 1] = text end
     end
     return table.concat(out, " | ")
@@ -1856,7 +1992,7 @@ Test("crowd control on you, in the game's words; a kick's school lock; hidden: n
     Run(5)
     -- (1.31.0) at the procs spot, kept while it lasts
     local texts = {}
-    for _, p in ipairs(G.procs) do texts[#texts + 1] = p.fmt:format(table.unpack(p.args)) end
+    for _, p in ipairs(G.procs) do texts[#texts + 1] = p.fmt:format(unpack(p.args)) end
     Eq(table.concat(texts, " | "), "|T135963:0|t Stunned | |T1:0|t Shadow Locked", "shown, each with its icon")
     Eq(ProcsUp(), "cc:1766 cc:853", "both still up")
     Eq(AlertTexts(), "", "not among the alerts")
@@ -2015,7 +2151,7 @@ Test("a cooldown's end is found without the game's update: on time, and a short 
     local a = {}
     for _, s in ipairs(Shown("alerts")) do if s.text ~= "+Combat" then a[#a + 1] = s end end
     Ok(a[1] and a[1].t >= 55 and a[1].t <= 55.15, "the first when it ended")
-    Ok(a[2] and a[2].t >= 74 and a[2].t <= 74.15, "the second as the GCD took over")
+    Ok(a[2] and a[2].t >= 75 and a[2].t <= 75.15, "the second when it could be cast")
 end)
 
 -- The game's files of the author's recordings: a cast from Ghost Wolf (Flame Shock, Earth Shock,
@@ -4280,8 +4416,95 @@ Test("your pet's attack in its own frame doesn't land a spell of yours that is o
     At(2.0, function() Line("SPELL_DAMAGE") end)
     At(2.1, function() Hit() end)
     Run(4)
-    Eq(Count(Decisions("show"), "(your Combat Log line, +0.000s)"), 1, "the pet's Claw, by its line")
+    Eq(Count(Decisions("show"), "(your Combat Log line, +0.000s, pet)"), 1, "the pet's Claw, by its line")
     Eq(Count(Decisions("show"), "while your Summon Hawk was on its way)"), 1, "and the hawk's hit after it, no icon: the Claw could be it too")
+    UnitClass = nil
+end)
+
+-- (1.33.1) Your pet's abilities come with lines of yours: told by the pet's cast. on: "Include pet damage"
+local function PetGame(on)
+    NewGame()
+    Hunter()
+    ForeverFloatingTextDB.showPet, ForeverFloatingTextDB.showMisses = on, true
+    SIM.spells[16832] = {name = "Claw", harmful = true}
+    SIM.spells[3110] = {name = "Firebolt", harmful = true}
+    SIM.spells[2973] = {name = "Raptor Strike", harmful = true}
+    SIM.AddUnit("pet", {guid = "Pet-0-1-1-1-1-pet", name = "Pet", enemy = false, owned = true})
+    ForeverFloatingTextCharDB.minionSchools = {[16832] = 1, [3110] = 4}
+    ForeverFloatingTextCharDB.spellSchools = {["Raptor Strike"] = 1, Fireball = 4}
+end
+local function PetCast(id)
+    G.castN = G.castN + 1
+    SIM.Fire("UNIT_SPELLCAST_SUCCEEDED", "pet", "Cast-4-0-0-" .. id .. "-" .. G.castN, id)
+end
+Test("your pet's ability: its color, and hidden with \"Include pet damage\" off", function()
+    for _, on in ipairs({true, false}) do
+        PetGame(on)
+        At(1, function() PetCast(16832); Line("SPELL_DAMAGE"); Hit("nameplate1", 1, "", 77) end)
+        At(5, function() PetCast(3110) end)
+        At(5.6, function() Line("SPELL_DAMAGE"); Hit("nameplate1", 4, "", 78) end)
+        At(9, function() PetCast(16832); Line("SPELL_MISSED", "DODGE"); Miss("nameplate1", "DODGE") end)
+        Run(11)
+        Eq(#Decisions("show"), on and 3 or 0, "shown: Claw, Firebolt, a dodged Claw")
+        Eq(Count(Decisions("drop"), "your pet's ability, but pets are off"), on and 0 or 3, "dropped")
+        for _, s in ipairs(Shown()) do
+            if s.text ~= "+Combat" and s.text ~= DODGE then Eq(s.color, G.FFT.Color("colorPet"), "the pet's color") end
+        end
+        UnitClass = nil
+    end
+end)
+
+Test("your pet's ability whose school isn't learned yet: told in its cast's own frame", function()
+    PetGame(false)
+    ForeverFloatingTextCharDB.minionSchools = {}
+    At(1, function() PetCast(16832); Line("SPELL_DAMAGE"); Hit() end)
+    Run(3)
+    Eq(#Decisions("show"), 0, "hidden")
+    UnitClass = nil
+end)
+
+Test("with pet damage off, a hit that could be yours too is still shown", function()
+    PetGame(false)
+    At(1, function() PetCast(16832); Cast(2973); Line("SPELL_DAMAGE"); Hit() end) -- your strike in the Claw's frame
+    At(5, function() Cast(133); PetCast(3110) end) -- your Fireball and the pet's Firebolt both on their way
+    At(5.8, function() Line("SPELL_DAMAGE"); Hit("nameplate1", 4) end)
+    At(12, function() PetCast(3110) end)
+    At(12.5, function() Line("SPELL_DAMAGE"); Hit("nameplate1", 4) end) -- the Firebolt
+    At(12.8, function() Line("SPELL_DAMAGE"); Hit("nameplate1", 4) end) -- something else of yours after it
+    At(16, function() PetCast(16832); Line("SPELL_DAMAGE"); Hit() end)
+    At(16.5, function() Line("SPELL_DAMAGE"); Hit("nameplate1", 4) end) -- of another school than the Claw
+    Run(19)
+    Eq(#Decisions("show"), 4, "yours")
+    Eq(Count(Decisions("drop"), "your pet's ability"), 2, "the pet's own Firebolt and Claw")
+    UnitClass = nil
+end)
+
+-- a hunter's 2026-12-08 battleground log: the Claw's hit 0.01-0.02 s after its cast, shots in the air
+Test("your pet's Claw just after its cast is told while a shot of yours is on its way, one hit a cast", function()
+    PetGame(false)
+    SIM.spells[19434] = {name = "Aimed Shot", harmful = true}
+    ForeverFloatingTextCharDB.spellSchools["Aimed Shot"] = 1
+    At(1, function() Cast(19434) end)
+    At(1.5, function() PetCast(16832) end)
+    At(1.517, function() Line("SPELL_DAMAGE"); Hit() end)
+    At(1.525, function() Line("SPELL_DAMAGE"); Hit() end) -- the shot
+    Run(3)
+    Eq(Count(Decisions("drop"), "your pet's ability"), 1, "the Claw")
+    Eq(#Decisions("show"), 1, "the shot")
+    UnitClass = nil
+end)
+
+-- the same log, 5224.962: Multi-Shot's second mob, a Claw cast just before
+Test("with pet damage off, your Multi-Shot's hit on a second mob is still shown", function()
+    PetGame(false)
+    SIM.spells[2643] = {name = "Multi-Shot", harmful = true}
+    ForeverFloatingTextCharDB.spellSchools["Multi-Shot"] = 1
+    At(1, function() Cast(2643) end)
+    At(1.4, function() PetCast(16832) end)
+    At(1.46, function() Line("SPELL_DAMAGE"); Hit("nameplate1") end)
+    At(1.49, function() Line("SPELL_DAMAGE"); Hit("nameplate2") end)
+    Run(3)
+    Eq(#Decisions("show"), 2, "both")
     UnitClass = nil
 end)
 
@@ -5026,7 +5249,8 @@ Test("Flamestrike: its burning ground's hits every 2 s for 8 s have its icon, no
     SIM.spells[8423] = {name = "Flamestrike", icon = 1051}
     SIM.spells[412545] = {name = "Ignite", harmful = true, icon = 1052}
     At(1, function() Harmless(8423); Line("SPELL_DAMAGE"); Hit("nameplate1", 4) end)
-    for _, t in ipairs({3, 5, 9, 11}) do At(t, function() Line("SPELL_DAMAGE"); Hit("nameplate1", 4) end) end
+    -- its last one a critical strike: Ignite burns after it (1.33.1: never without one)
+    for _, t in ipairs({3, 5, 9, 11}) do At(t, function() Line("SPELL_DAMAGE"); Hit("nameplate1", 4, t == 9 and "CRITICAL") end) end
     Run(13)
     Eq(ShownFmts(), "|T1051:0|t %s | |T1051:0|t %s | |T1051:0|t %s | |T1051:0|t %s | |T1052:0|t %s", "the icons")
 end)
@@ -5328,11 +5552,14 @@ end)
 Test("Deep Wound's hits are shown; named from the second on, by its 3 s beat", function()
     NewGame(); As("WARRIOR")
     SIM.spells[412613] = {name = "Deep Wound", icon = 1034}
-    for i = 1, 3 do At(3 * i, function() Line("SPELL_DAMAGE"); Hit("nameplate2", 1) end) end
-    At(10, function() Hit("nameplate2", 1); Line("SPELL_DAMAGE") end) -- a stranger's, before your line
-    Run(12)
-    Eq(ShownFmts(), "nil | |T1034:0|t %s | |T1034:0|t %s", "three shown")
-    Eq(#Decisions("drop"), 1, "the stranger's dropped")
+    At(1, function() Line("SPELL_DAMAGE"); Hit("nameplate2", 1) end) -- (1.33.1) no critical strike of yours yet
+    At(2, function() Swing() end)
+    At(2.46, function() Hit("nameplate1", 1, "CRITICAL") end)
+    for i = 0, 2 do At(5 + 3 * i, function() Line("SPELL_DAMAGE"); Hit("nameplate1", 1) end) end
+    At(12, function() Hit("nameplate1", 1); Line("SPELL_DAMAGE") end) -- a stranger's, before your line
+    Run(14)
+    Eq(ShownFmts(), "nil | nil | |T1034:0|t %s | |T1034:0|t %s", "the swing and three shown")
+    Eq(#Decisions("drop"), 2, "the strangers' dropped")
 end)
 
 Test("Multi-Shot's hit on a second mob is shown, and leaves the shot in the air at the first its own", function()
@@ -6623,7 +6850,7 @@ Test("a sticky crit stays where it was when its nameplate goes, and /fft test sh
     PlateGoes("nameplate1")
     SIM.RunOnUpdate(0.1)
     Ok(list[1]:IsShown() and list[1].plate == nil, "still up, no longer on the plate")
-    Ok(list[1].at[2] > 500 and list[1].at[3] > 300, "where the plate was")
+    Ok(math.abs(list[1].at[2] - 500) <= 15 and list[1].at[3] > 300, "where the plate was, with its up to 15 pixels aside")
     local before = #list
     At(3, function() SIM.target = "nameplate2"; SIM.Fire("PLAYER_TARGET_CHANGED"); G.FFT:Test() end)
     Run(6)
@@ -6633,9 +6860,533 @@ Test("a sticky crit stays where it was when its nameplate goes, and /fft test sh
 end)
 
 ------------------------------------------------------------------------
+-- (1.33.1) Whose hits and heals: the review's issues
+------------------------------------------------------------------------
+do
+    -- as Blizzard_CombatLog_QuickButton_OnClick does; temp: the right-click menu's, currentFilter as it was
+    local function Pick(f, temp)
+        local F = Blizzard_CombatLog_Filters
+        if not temp then
+            F.filters[#F.filters + 1] = f
+            F.currentFilter = #F.filters
+        end
+        C_CombatLog.ApplyFilterSettings(f)
+    end
+    local function ToMe()
+        return {name = "What happened to me?", settings = {lineColoring = true, lineColorPriority = 1},
+            colors = {}, filters = {{destFlags = {[COMBATLOG_FILTER_MINE] = true}, eventList = {}}}}
+    end
+    Test("a Combat Log filter picked in a fight is noticed at once, and the addon's again when it's back", function()
+        NewGame()
+        local index = Blizzard_CombatLog_Filters.currentFilter
+        local own = Blizzard_CombatLog_Filters.filters[index]
+        At(1, function() Cast(8042); Line("SPELL_DAMAGE"); Hit("nameplate1", 8) end)
+        At(2, function() Pick(ToMe()) end)
+        local active
+        At(3, function() active = G.FFT:ClogActive() end)
+        At(4, function() Blizzard_CombatLog_Filters.currentFilter = index; Pick(own, true) end)
+        At(5, function() Cast(8042); Line("SPELL_DAMAGE"); Hit("nameplate1", 8) end)
+        Run(6)
+        Eq(active, false, "with the other filter")
+        Ok(G.FFT:ClogActive(), "with the addon's again")
+        Eq(#Decisions("show"), 2, "both Earth Shocks")
+    end)
+    Test("a temporary Combat Log filter that lets others' lines in is noticed too", function()
+        NewGame()
+        At(1, function() Pick({settings = {}, colors = {}, filters = {{}}, isTemp = true}, true) end)
+        Run(2)
+        Eq(G.FFT:ClogActive(), false, "everyone's actions")
+    end)
+    Test("a line of a color the addon's filter doesn't use stands for no hit, and doesn't count as yours", function()
+        NewGame()
+        At(1, function() Cast(8042); Line("SPELL_DAMAGE"); Hit("nameplate1", 8) end)
+        for i = 1, 4 do -- casts that bring no line
+            At(2 + i, function() SIM.Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-3-0-0-8042-x" .. i, 8042) end)
+        end
+        At(7, function() SIM.Fire("COMBAT_LOG_MESSAGE", "|Ky9|k", 0.75, 0.05, 0.05, 0); Hit("nameplate2", 8) end)
+        Run(8)
+        Eq(#Decisions("show"), 1, "only your Earth Shock")
+        Eq(G.FFT:ClogActive(), false, "your last four casts brought none")
+    end)
+
+    -- Heals
+    local function Rejuvenation() SIM.spells[774] = {name = "Rejuvenation", helpful = true, icon = 2003} end
+    local function TwoHeals(lines, heals)
+        NewGame()
+        At(1, function()
+            for _ = 1, lines do Line("SPELL_HEAL") end
+            for i = 1, heals do HealOn("player", 15 * i) end
+        end)
+        Run(2)
+        return ("yours %d, received %d"):format(#Shown("damage"), #Shown("incoming"))
+    end
+    Test("two heals of yours on you in one frame with no cast behind them (a leech on two mobs): both yours", function()
+        Eq(TwoHeals(2, 2), "yours 2, received 0", "two lines")
+        Eq(TwoHeals(1, 2), "yours 1, received 1", "one line, and someone else's")
+        Eq(TwoHeals(2, 3), "yours 1, received 2", "two lines, three heals: can't tell")
+    end)
+    local function TickOn(buff)
+        NewGame(); TwoFriends(); SIM.instance = true; Rejuvenation()
+        SIM.spells[9910] = {name = "Thorns", helpful = true, icon = 2004}
+        SIM.spells[959] = {name = "Healing Wave", helpful = true}
+        At(1, function() CastOn(774, "Friend") end)
+        At(8.5, function() CastOn(buff, "Other"); if buff == 959 then Line("SPELL_HEAL"); HealOn("party2", 300) end end)
+        At(10, function() Line("SPELL_PERIODIC_HEAL"); HealOn("party2", 900); HealOn("party1", 80) end)
+        Run(11)
+        return ShownOn()
+    end
+    Test("a tick's line goes to the one your spell ticks on, not to one you just cast something else at", function()
+        Eq(TickOn(9910), "Friend", "Thorns on another")
+        Eq(TickOn(959), "Other Friend", "a heal at once on another: that heal, then the tick")
+    end)
+    local function NoLines(id, name, unlisted)
+        NewGame(); TwoFriends(); SIM.spells[id] = {name = name, helpful = true}
+        SIM.spells[959] = {name = "Healing Wave", helpful = true}
+        SIM.clogOn = true
+        for i = 1, 6 do
+            At(i * 3, function()
+                SIM.Fire("UNIT_SPELLCAST_SENT", "player", "Friend", "c" .. i, id)
+                SIM.Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "c" .. i, id)
+                if id == 331 then HealOn("party1", 500) end
+            end)
+        end
+        Run(20)
+        return G.FFT:ClogActive()
+    end
+    Test("a healer whose Combat Log lines stopped coming: matched without them, and told so once", function()
+        Eq(NoLines(331, "Healing Wave"), false, "given up")
+        Ok(#Shown("damage") > 0, "heals shown")
+        local said = 0
+        for _, l in ipairs(SIM.printed) do if l:find("brought no lines", 1, true) then said = said + 1 end end
+        Eq(said, 1, "said once")
+        Eq(NoLines(9910, "Thorns"), true, "a buff needn't bring a line")
+    end)
+    local function NoClog() NewGame(); TwoFriends(); ForeverFloatingTextDB.useCombatLog = false; G.FFT:ClogStart() end
+    local function Amounts()
+        local a = {}
+        for _, s in ipairs(Shown("damage")) do a[#a + 1] = tostring(s.args[1]) end
+        return table.concat(a, ",")
+    end
+    Test("without the Combat Log: Renew's cast claims no heal, its ticks are yours", function()
+        NoClog()
+        SIM.spells[6074] = {name = "Renew", helpful = true}; SIM.spells[10929] = {name = "Renew", helpful = true}
+        At(1, function() CastOn(6074, "Friend") end)
+        At(1.4, function() HealOn("party1", 900) end)
+        At(4, function() HealOn("party1", 80) end)
+        Run(6)
+        Eq(Amounts(), "80", "only the tick")
+    end)
+    Test("without the Combat Log: a heal on someone else in your heal's moment isn't yours", function()
+        NoClog()
+        SIM.spells[959] = {name = "Healing Wave", helpful = true}
+        At(1, function() CastOn(959, "Friend"); HealOn("party2", 900); HealOn("party1", 500) end)
+        Run(2)
+        Eq(Amounts(), "500", "on the one you cast at")
+    end)
+    -- a spell Spells.lua doesn't know, solo without the Combat Log: n casts, each with two ticks
+    local function Learn(id, name, n)
+        NoClog(); SIM.inGroup = false
+        SIM.spells[id] = {name = name, helpful = true}
+        for i = 0, n - 1 do
+            At(1 + 20 * i, function() CastOn(id, "You") end)
+            At(3 + 20 * i, function() HealOn("player", 14) end)
+            At(5 + 20 * i, function() HealOn("player", 14) end)
+        end
+        Run(20 * n)
+        local l = (ForeverFloatingTextCharDB.learnedHots or {})[name]
+        return l and ("%.1f"):format(l.period)
+    end
+    Test("without the Combat Log: a heal's rhythm is learned from three casts, never one that only heals at once", function()
+        Eq(Learn(99901, "Slow Bloom", 2), nil, "two casts")
+        Eq(Learn(99901, "Slow Bloom", 3), "2.0", "three casts")
+        Eq(Learn(959, "Healing Wave", 4), nil, "Healing Wave")
+    end)
+    Test("/fft heals lists the rhythms in use", function()
+        NewGame(); SIM.inGroup = false; Rejuvenation()
+        At(1, function() CastOn(774, "You") end)
+        Run(2)
+        local n = #SIM.printed
+        SlashCmdList.FOREVERFLOATINGTEXT("heals")
+        local said = table.concat(SIM.printed, "\n", n + 1)
+        Ok(said:find("Rejuvenation: tick every 3.0s, up to 5 ticks", 1, true), said)
+    end)
+
+    -- What a setting leaves out is still matched
+    for _, scope in ipairs({"mine", "target"}) do
+        Test("Chain Lightning's second mob isn't a Windfury proc, with \"Show damage\" at " .. scope, function()
+            NewGame({db = {scope = scope}}); Shaman(true)
+            SIM.spells[421] = {name = "Chain Lightning", harmful = true}
+            At(1, function() Swing() end)
+            At(1.2, function() Cast(421)
+                Line("SPELL_DAMAGE"); Hit("nameplate1", 8); Line("SPELL_DAMAGE"); Hit("nameplate2", 8) end)
+            At(1.43, function() Hit() end)
+            At(1.994, function() Hit() end)
+            Run(4)
+            Eq(WindfuryAlerts(), 0, "alerts")
+            Eq(Count(Decisions("show"), "(your swing, "), 1, "your swing")
+            Eq(Count(Decisions("show"), "[nameplate2 "), scope == "mine" and 1 or 0, "the second mob's")
+            UnitClass = nil
+        end)
+    end
+    Test("a dodged swing takes no groupmate's hit, with misses shown or not", function()
+        for _, on in ipairs({true, false}) do
+            NewGame({db = {showMisses = on}})
+            At(0.5, function() SIM.clogOn = false end)
+            At(1, function() SIM.Fire("PLAYER_SWING", 3.30, 0) end)
+            At(1.46, function() Miss("nameplate1", "DODGE") end)
+            At(1.50, function() Hit("nameplate1", 1) end)
+            Run(3)
+            local shown = Decisions("show")
+            Eq(#shown, on and 1 or 0, "misses " .. tostring(on))
+            Ok(not shown[1] or shown[1]:find("Dodge", 1, true), "only the dodge")
+        end
+    end)
+
+    -- Learning a spell's school
+    local function SoulFire(learned)
+        NewGame({learned = learned}); SIM.spells[6353] = {name = "Soul Fire", harmful = true}
+        At(0.5, function() SIM.clogOn = false end)
+        At(1, function() Cast(6353); Hit("nameplate1", 1) end)
+        At(3, function() SIM.clogOn = true; SIM.inGroup = false end)
+        for i = 0, 3 do
+            At(5 + 10 * i, function() Cast(6353) end)
+            At(5.9 + 10 * i, function() Line("SPELL_DAMAGE") end)
+            At(5.95 + 10 * i, function() Hit("nameplate1", 4) end)
+        end
+        Run(40)
+        return Count(Decisions("show"), "5.950"), ForeverFloatingTextCharDB.spellSchools["Soul Fire"]
+    end
+    Test("one groupmate's hit doesn't teach a spell's school, and a wrong one learned before is corrected", function()
+        local n, school = SoulFire()
+        Eq(school, 4, "learned from its own hits")
+        Eq(n, 4, "all four shown")
+        n, school = SoulFire({spellSchools = {["Soul Fire"] = 1}})
+        Eq(school, 4, "saved as physical before")
+        Eq(n, 4, "all four shown then too")
+    end)
+    Test("/fft forget clears the votes too", function()
+        NewGame(); SIM.spells[6353] = {name = "Soul Fire", harmful = true}
+        local c = function() return {name = "Soul Fire", spell = 6353} end
+        G.FFT.VoteSchool(c(), 1, "test"); G.FFT.VoteSchool(c(), 1, "test")
+        SlashCmdList.FOREVERFLOATINGTEXT("forget")
+        G.FFT.VoteSchool(c(), 1, "test")
+        Eq((ForeverFloatingTextCharDB.spellSchools or {})["Soul Fire"], nil, "one vote since")
+        G.FFT.VoteSchool(c(), 1, "test"); G.FFT.VoteSchool(c(), 1, "test")
+        Eq((ForeverFloatingTextCharDB.spellSchools or {})["Soul Fire"], 1, "three")
+    end)
+
+    -- A shield spike
+    local function Rogue(class, shield, attacked)
+        NewGame(); As(class)
+        SIM.spells[24239] = {name = "Hammer of Wrath", harmful = true, icon = 1040}
+        SIM.spells[9784] = {name = "Iron Shield Spike", icon = 1041}
+        function GetInventoryItemID(_, slot) return slot == 17 and 7777 or nil end
+        C_Item = {GetItemInventoryTypeByID = function(id) return id == 7777 and shield and 14 or 23 end}
+        if attacked then At(0.5, function() SIM.Fire("UNIT_COMBAT", "player", "WOUND", "", SIM.Secret(9), 1) end) end
+        At(1, function() Cast(24239) end)
+        At(1.3, function() Line("SPELL_DAMAGE"); Hit("nameplate2", 1) end)
+        At(1.7, function() Hit("nameplate1", 2) end)
+        Run(3)
+        UnitClass, C_Item, GetInventoryItemID = nil, nil, nil
+        return Count(Decisions("show"), "[nameplate2 ")
+    end
+    Test("a stranger's physical hit after your holy line: a shield's spike only with a shield, as you're attacked", function()
+        Eq(Rogue("MAGE", true, true), 0, "a mage")
+        Eq(Rogue("PALADIN", false, true), 0, "a paladin with no shield")
+        Eq(Rogue("PALADIN", true, false), 0, "a paladin no one attacks")
+        Eq(Rogue("PALADIN", true, true), 1, "a paladin with a shield, attacked: may be the spike")
+    end)
+
+    -- A nameplate's frame given to another mob
+    Test("a number up in a dungeon doesn't go on over the next mob on its nameplate", function()
+        NewGame(); SIM.securePositions = true
+        local plate = SIM.units.nameplate1.plate
+        local shown = Drawn()
+        At(1, function() Cast(8042); Line("SPELL_DAMAGE"); Hit("nameplate1", 8) end)
+        At(1.2, function()
+            Eq(shown[1].plate, plate, "over its mob")
+            SIM.Fire("NAME_PLATE_UNIT_REMOVED", "nameplate1"); SIM.units.nameplate1 = nil
+            SIM.units.nameplate3 = {guid = "Creature-0-1-1-1-3-MOB", name = "Next", enemy = true, plate = plate}
+            SIM.Fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
+        end)
+        Run(1.3)
+        SIM.securePositions = nil
+        Eq(shown[1].plate, nil, "no longer over the frame")
+        local x, y = G.FFT:SpotAnchor("damage")
+        Eq(("%s %s"):format(shown[1].anchorX, shown[1].anchorY), ("%s %s"):format(x, y), "at the damage position")
+    end)
+    local function Reuse(same, back)
+        NewGame()
+        At(1, function() Swing() end)
+        At(1.1, function() SIM.target = "nameplate2"; SIM.Fire("PLAYER_TARGET_CHANGED") end)
+        At(1.2, function()
+            local old = SIM.units.nameplate1
+            SIM.Fire("NAME_PLATE_UNIT_REMOVED", "nameplate1"); SIM.units.nameplate1 = nil
+            SIM.AddUnit("nameplate3", {guid = back and old.guid or "Creature-0-1-1-1-3-MOB", name = "Next", enemy = true})
+            if same then SIM.units.nameplate3.plate = old.plate end
+            SIM.Fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
+        end)
+        At(1.46, function() Hit("nameplate3") end)
+        Run(3)
+        return #Decisions("show")
+    end
+    Test("your swing at a mob isn't at the next one on its nameplate", function()
+        Eq(Reuse(false), 0, "another nameplate")
+        Eq(Reuse(true), 0, "the same one, a stranger's hit")
+        Eq(Reuse(true, true), 1, "the same mob back on it: yours")
+    end)
+
+    Test("two casts cut short in one moment: \"Interrupted\" over the mob you cast at", function()
+        NewGame()
+        At(1, function() SIM.Fire("UNIT_SPELLCAST_INTERRUPTED", "nameplate2", "x", 133) end)
+        At(1.03, function() Cast(8042); ShockLines(); SIM.Fire("UNIT_SPELLCAST_INTERRUPTED", "nameplate1", "y", 133) end)
+        Run(2)
+        Eq(tostring(InterruptedAt()), "nameplate1", "yours")
+    end)
+end
+
+------------------------------------------------------------------------
+-- (1.33.1) The hide list, notices, and what goes on after /fft off: the review's issues
+------------------------------------------------------------------------
+do
+    local function Slash(text) SlashCmdList.FOREVERFLOATINGTEXT(text) end
+    local function Gain(name, id, extra)
+        Feed("SPELL_AURA_START", SIM.Secret(name))
+        extra = extra or {}
+        extra.duration = extra.duration or 600
+        SIM.Fire("UNIT_AURA", "player", {addedAuras = {TotemAura(name, id, extra)}})
+    end
+
+    Test("/fft hide leaves out the feed's buffs too, coming and going; the others still show", function()
+        NewGame()
+        ForeverFloatingTextDB.showAuraFades = true
+        Slash("hide lightning shield")
+        At(1, function() Gain("Lightning Shield", 600) end)
+        At(2, function() Gain("Water Shield", 601) end)
+        At(3, function() -- both in one moment
+            Gain("Fortitude", 602, {isFromPlayerOrPlayerPet = false, sourceUnit = "party1"})
+            Gain("Lightning Shield", 603)
+        end)
+        At(4, function()
+            SIM.Fire("UNIT_AURA", "player", {removedAuraInstanceIDs = {603}})
+            Feed("SPELL_AURA_END", SIM.Secret("Lightning Shield"))
+        end)
+        At(5, function()
+            Feed("SPELL_AURA_END", SIM.Secret("Water Shield"))
+            SIM.Fire("UNIT_AURA", "player", {removedAuraInstanceIDs = {601}})
+        end)
+        Run(6)
+        Eq(table.concat(AuraTexts(), " | "), "<Water Shield> | <Fortitude> | <Water Shield> fades", "buffs")
+    end)
+
+    Test("a hidden buff's name in a fight can't be read: it shows, at once", function()
+        NewGame()
+        Slash("hide Lightning Shield")
+        C_Secrets = {ShouldAurasBeSecret = function() return true end}
+        local soon
+        At(1, function() Feed("SPELL_AURA_START", SIM.Secret("Lightning Shield")); HiddenAdd(); soon = #AuraTexts() end)
+        Run(2)
+        C_Secrets = nil
+        Eq(soon, 1, "shown without a wait")
+        Eq(#AuraTexts(), 1, "once")
+    end)
+
+    Test("a cooldown over 15 minutes is told at its end, looked at twice a second", function()
+        NewGame()
+        SIM.spells[8177] = {name = "Grounding Totem"}
+        local n = 0
+        At(1, function() Cast(8177); G.SetCooldown(true, false) end)
+        At(2, function()
+            local real = C_Spell.GetSpellCooldown
+            C_Spell.GetSpellCooldown = function(...) n = n + 1; return real(...) end
+        end)
+        At(1201, function() G.SetCooldown(false); SIM.Fire("SPELL_UPDATE_COOLDOWN") end)
+        Run(1203)
+        Eq(AlertTexts(), "Grounding Totem ready!", "20 minutes")
+        Ok(n < 3500, n .. " looks")
+    end)
+
+    Test("a cooldown that ends under the next cast's global one is told when that is over", function()
+        NewGame()
+        SIM.spells[8050] = {name = "Flame Shock", harmful = true}
+        SIM.spells[403] = {name = "Lightning Bolt", harmful = true}
+        At(1, function() Cast(8050); G.SetCooldown(true, false) end)
+        At(5.6, function() Cast(403); G.SetCooldown(true, true); SIM.Fire("SPELL_UPDATE_COOLDOWN") end)
+        At(7.1, function() G.SetCooldown(false); SIM.Fire("SPELL_UPDATE_COOLDOWN") end)
+        Run(9)
+        Eq(AlertTexts(), "Flame Shock ready!", "6 s, the shortest told being 5")
+    end)
+
+    Test("cast after cast, a cooldown is told at most a global one late", function()
+        NewGame()
+        SIM.spells[8050] = {name = "Flame Shock", harmful = true}
+        At(1, function() Cast(8050); G.SetCooldown(true, false) end)
+        At(9, function() G.SetCooldown(true, true) end) -- and never free of one again
+        Run(12)
+        local at
+        for _, s in ipairs(Shown("alerts")) do if s.text and s.text:find("ready!") then at = s.t end end
+        Ok(at and at >= 10.4 and at <= 10.8, "told at " .. tostring(at))
+    end)
+
+    local function Potion(fn)
+        C_Container = {UseContainerItem = function() end, GetContainerItemID = function() return 118 end,
+            GetItemCooldown = function() return 1, 120, 1 end}
+        NewGame()
+        C_Item = {GetItemNameByID = function() return "Potion" end, GetItemIconByID = function() end}
+        for i = 1, 7 do At(1 + i, function() C_Container.UseContainerItem(0, 1) end) end
+        if fn then At(60, fn) end
+        Run(125)
+        local got, drawn = AlertTexts(), ""
+        for _, f in ipairs(SIM.frames) do
+            if type(f.__text) == "string" and f.__text:find("Potion") then drawn = f.__text end
+        end
+        C_Container, C_Item = nil, nil
+        return got, drawn
+    end
+    Test("an item pressed again while on cooldown is told ready once, and not with the addon off", function()
+        local got, drawn = Potion()
+        Eq(got, "Potion ready!", "told")
+        Eq(drawn, "Potion ready!", "drawn")
+        Eq(Potion(function() Slash("off") end), "", "off meanwhile")
+        Eq(Potion(function() ForeverFloatingTextDB.showCooldowns = false end), "", "its option off meanwhile")
+    end)
+
+    Test("/fft off in a fight brings the game's numbers back at once", function()
+        NewGame({cvars = OWN})
+        SIM.inCombat = true
+        Slash("off")
+        for k, v in pairs(OWN) do Eq(SIM.cvars[k], v, k) end
+    end)
+
+    Test("a setting the game doesn't take in a fight is set after it, the player's own kept", function()
+        NewGame({cvars = OWN})
+        local real = C_CVar.SetCVar
+        C_CVar.SetCVar = function() if not SIM.inCombat then return end error("blocked") end
+        SIM.inCombat = true
+        Slash("off")
+        Eq(SIM.cvars.floatingCombatTextCombatDamage_v2, "0", "not taken")
+        SIM.inCombat, C_CVar.SetCVar = false, real
+        SIM.Fire("PLAYER_REGEN_ENABLED")
+        for k, v in pairs(OWN) do Eq(SIM.cvars[k], v, k) end
+    end)
+
+    Test("/fft off, or its option off, ends what stays on screen", function()
+        local function Up(turnOff)
+            NewGame()
+            local state = {}
+            Warrior(state)
+            At(1, function() state.Overpower = {true}; Usable() end)
+            At(2, function() state.Overpower = {false}; Usable() end)
+            At(3, function() state.Overpower = {true}; Usable() end)
+            At(4, function() if turnOff then turnOff() end end)
+            Run(5)
+            return ProcsUp()
+        end
+        Eq(Up(), "spell:Overpower", "on")
+        Eq(Up(function() Slash("off") end), "", "/fft off")
+        Eq(Up(function() ForeverFloatingTextDB.showReactives = false; G.FFT:Listen() end), "", "its option")
+    end)
+
+    Test("with the addon off nothing is read for Clearcasting or Stormstrike, and on again both work", function()
+        NewGame()
+        Shaman()
+        SIM.spells[16246] = {name = "Clearcasting"}
+        Slash("off")
+        local costs, cooldowns = 0, 0
+        C_Spell.GetSpellPowerCost = function() costs = costs + 1; return {{type = 0, name = "MANA", cost = 105}} end
+        local real = C_Spell.GetSpellCooldown
+        C_Spell.GetSpellCooldown = function(...) cooldowns = cooldowns + 1; return real(...) end
+        At(1, function() Cast(8042); Cast(17364); G.SetCooldown(true, false) end)
+        for i = 1, 10 do At(2 + i * 0.1, HiddenAdd) end
+        At(7, function() G.SetCooldown(false); SIM.Fire("SPELL_UPDATE_COOLDOWN") end)
+        Run(12)
+        Eq(costs, 0, "mana costs read while off")
+        Eq(cooldowns, 0, "cooldowns read while off")
+        At(13, function() Slash("on"); Cast(17364); G.SetCooldown(true) end)
+        At(16, function() G.SetCooldown(false); SIM.Fire("SPELL_UPDATE_COOLDOWN") end)
+        Run(17)
+        Eq(ProcsUp(), "stormstrike", "on again, reset")
+    end)
+
+    Test("the Combat Log's messages are turned on only with the addon on", function()
+        NewGame({ownFilter = false, db = {enabled = false}})
+        SIM.clogOn = false
+        SIM.Fire("PLAYER_LOGIN")
+        Run(6)
+        Eq(SIM.clogOn, false, "off")
+        Slash("on")
+        Eq(SIM.clogOn, true, "turned on with it")
+    end)
+
+    Test("two crowd controls: the one that ended early goes, one the game doesn't show never comes", function()
+        NewGame({db = {ccOff2 = true, showCrowdControl = true}})
+        local list = {{spellID = 118, displayText = "Polymorphed", locType = "CONFUSE", timeRemaining = 10, displayType = 2},
+            {spellID = 339, displayText = "Rooted", locType = "ROOT", timeRemaining = 10, displayType = 2},
+            {spellID = 7, displayText = "Quiet", locType = "NONE", timeRemaining = 10, displayType = 0}}
+        C_LossOfControl = {GetActiveLossOfControlDataByUnit = function(_, i) return list[i] end,
+            GetActiveLossOfControlDataCountByUnit = function() return #list end}
+        At(1, function() for i = 1, 3 do SIM.Fire("LOSS_OF_CONTROL_ADDED", "player", i) end end)
+        local both, hidden
+        At(1.5, function() both = #G.procs; SIM.Fire("LOSS_OF_CONTROL_UPDATE", "player") end)
+        At(2, function()
+            table.remove(list, 1)
+            list[1].spellID, list[1].displayText = SIM.Secret(339), SIM.Secret("Rooted")
+            SIM.Fire("LOSS_OF_CONTROL_UPDATE", "player")
+            hidden = ProcsUp()
+        end)
+        At(3, function() list[1].spellID = 339; SIM.Fire("LOSS_OF_CONTROL_UPDATE", "player") end)
+        Run(4)
+        local up = ProcsUp()
+        C_LossOfControl = nil
+        Eq(both, 2, "shown")
+        Ok(hidden:find("cc:118", 1, true) and hidden:find("cc:339", 1, true), "none ended while hidden: " .. hidden)
+        Eq(up, "cc:339", "only the root is left")
+    end)
+
+    Test("Stormstrike's reset on a client that isn't English", function()
+        NewGame()
+        Shaman()
+        SIM.spells[17364] = {name = "Sturmschlag", harmful = true}
+        At(1, function() Cast(17364); G.SetCooldown(true) end)
+        At(4.5, function() G.SetCooldown(false); SIM.Fire("SPELL_UPDATE_COOLDOWN") end)
+        Run(5)
+        Eq(ProcsUp(), "stormstrike", "reset shown")
+        Ok(G.procs[1].text:find("Sturmschlag!", 1, true), "by its own name")
+        At(5.5, function() Cast(17364) end)
+        Run(7)
+        Eq(ProcsUp(), "", "gone with the next cast")
+    end)
+
+    Test("your totem's resisted bolt doesn't make the mob someone else's too", function()
+        NewGame()
+        SIM.inGroup = false
+        At(1, function() Swing(2.95) end)
+        At(1.27, function() Line("SPELL_MISSED", "RESIST") end)
+        At(1.30, function() SIM.Fire("UNIT_COMBAT", "nameplate1", "RESIST", "", SIM.Secret(0), 4) end)
+        At(3.95, function() Swing(2.95) end)
+        At(5.45, function() Hit("nameplate1", 1) end) -- late: only as nobody else is on this mob
+        Run(7)
+        Eq(#Decisions("drop"), 0, "nothing dropped")
+        Eq(#Decisions("show"), 1, "the swing")
+    end)
+
+    Test("Shank's combo point isn't energy", function()
+        NewGame()
+        ENERGY, COMBO_POINTS = "Energy", "Combo Points"
+        function UnitPowerType() return 3, "ENERGY" end
+        SIM.spells[1329283] = {name = "Shank", harmful = true}
+        At(1, function() Feed("ENERGIZE", SIM.Secret(1), SIM.Secret("COMBO_POINTS")); Cast(1329283) end)
+        Run(2)
+        local n = #PowerShown()
+        ENERGY, COMBO_POINTS = nil, nil
+        Eq(n, 0, "gains shown")
+    end)
+end
+
+------------------------------------------------------------------------
 -- Run them
 ------------------------------------------------------------------------
--- `lua5.3 sim/tests.lua <text>`: only the tests whose name holds the text, with the addon's log
+-- `lua5.3 sim/tests.lua <text>` (or lua5.1): only the tests whose name holds the text, with the addon's log
 -- printed when one fails
 local ONLY = arg and arg[1]
 local failed = 0
